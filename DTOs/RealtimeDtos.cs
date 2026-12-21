@@ -41,3 +41,12 @@ public class GatheringUpdatedPayload
     public int BoardCount { get; set; }
     public bool ShortOnBoards { get; set; }
 }
+
+public class QuickMatchResolvedPayload
+{
+    public Guid RequestId { get; set; }
+    // accepted, declined, expired or cancelled
+    public string Status { get; set; } = null!;
+    // Set when accepted: the gathering both players are now in
+    public Guid? GatheringId { get; set; }
+}

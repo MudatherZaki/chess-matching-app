@@ -1,8 +1,8 @@
 namespace ChessApp.Backend.Services;
 
 /// <summary>
-/// Expires join requests nobody approved in time and ends gatherings whose
-/// time window has passed.
+/// Expires join requests and quick matches nobody answered in time, and ends
+/// gatherings whose time window has passed.
 /// </summary>
 public class GatheringMaintenanceWorker : BackgroundService
 {
@@ -26,6 +26,7 @@ public class GatheringMaintenanceWorker : BackgroundService
             {
                 using var scope = _scopeFactory.CreateScope();
                 var changed = await scope.ServiceProvider.GetRequiredService<IGatheringService>().ExpireStaleAsync();
+                changed += await scope.ServiceProvider.GetRequiredService<IQuickMatchService>().ExpireStaleAsync();
                 if (changed > 0)
                     _logger.LogInformation("Expired or ended {Count} join requests and gatherings", changed);
             }

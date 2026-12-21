@@ -19,7 +19,12 @@ public interface IUserService
     
     Task<SetAvailabilityResponse> SetAvailabilityAsync(Guid userId, SetAvailabilityRequest request);
     
-    Task<NearbyUsersResponse> FindNearbyUsersAsync(Guid userId, int radiusKm = 10, int limit = 50);
+    /// <summary>
+    /// Players whose beacon is live near a point: the given position, or your
+    /// own beacon when none is given.
+    /// </summary>
+    Task<NearbyUsersResponse> FindNearbyUsersAsync(
+        Guid userId, int radiusKm = 10, int limit = 50, double? latitude = null, double? longitude = null);
     
     Task ExpireOldAvailabilityAsync();
 }
@@ -28,15 +33,18 @@ public class UserService : IUserService
 {
     private readonly ApplicationDbContext _dbContext;
     private readonly IPhotoStorageService _photoStorageService;
+    private readonly IPublicPlaceService _publicPlaces;
     private readonly ILogger<UserService> _logger;
 
     public UserService(
         ApplicationDbContext dbContext,
         IPhotoStorageService photoStorageService,
+        IPublicPlaceService publicPlaces,
         ILogger<UserService> logger)
     {
         _dbContext = dbContext;
         _photoStorageService = photoStorageService;
+        _publicPlaces = publicPlaces;
         _logger = logger;
     }
 
@@ -132,23 +140,32 @@ public class UserService : IUserService
         if (user == null)
             throw new KeyNotFoundException($"User {userId} not found");
 
-        user.IsAvailable = request.IsAvailable;
+        PublicPlaceDto? place = null;
 
         if (request.IsAvailable)
         {
-            // Create Point from latitude/longitude (longitude first in PostGIS)
-            var geometryFactory = new NetTopologySuite.Geometries.GeometryFactory(
-                new NetTopologySuite.Geometries.PrecisionModel(), 4326);
-            
-            user.Location = geometryFactory.CreatePoint(
-                new NetTopologySuite.Geometries.Coordinate(request.Longitude, request.Latitude));
-            
+            // Beacons sit at a public place near you, so anyone who quick
+            // matches with you meets you somewhere public. Re-check the pick
+            // against the places around your GPS position.
+            if (string.IsNullOrWhiteSpace(request.PlaceRef))
+                throw new InvalidOperationException("Pick the public place you're at to go live");
+
+            var nearby = await _publicPlaces.FindNearbyAsync(request.Latitude, request.Longitude);
+            place = nearby.FirstOrDefault(p => p.Ref == request.PlaceRef)
+                ?? throw new InvalidOperationException(
+                    $"That place isn't a public place within {_publicPlaces.MaxDistanceMeters} m of you. Pick one from the list.");
+
+            user.IsAvailable = true;
+            user.Location = GeometryFactory.CreatePoint(new Coordinate(place.Longitude, place.Latitude));
+            user.BeaconPlaceName = place.Name;
+            user.BeaconPlaceRef = place.Ref;
+            user.BeaconPlaceKind = place.Kind;
             user.LastLocationUpdate = DateTime.UtcNow;
             user.AvailabilityExpiresAt = DateTime.UtcNow.AddHours(request.ExpiresInHours);
         }
         else
         {
-            user.AvailabilityExpiresAt = null;
+            TurnOffBeacon(user);
         }
 
         user.UpdatedAt = DateTime.UtcNow;
@@ -162,24 +179,42 @@ public class UserService : IUserService
             ExpiresAt = user.AvailabilityExpiresAt ?? DateTime.UtcNow,
             Location = new LocationDto
             {
-                Latitude = request.Latitude,
-                Longitude = request.Longitude
-            }
+                Latitude = place?.Latitude ?? request.Latitude,
+                Longitude = place?.Longitude ?? request.Longitude,
+                Address = place?.Name
+            },
+            Place = place
         };
     }
 
+    /// <summary>Switches a player's beacon off (doesn't save).</summary>
+    public static void TurnOffBeacon(User user)
+    {
+        user.IsAvailable = false;
+        user.AvailabilityExpiresAt = null;
+        user.BeaconPlaceName = null;
+        user.BeaconPlaceRef = null;
+        user.BeaconPlaceKind = null;
+    }
+
+    private static readonly GeometryFactory GeometryFactory = new(new PrecisionModel(), 4326);
+
     public async Task<NearbyUsersResponse> FindNearbyUsersAsync(
-        Guid userId, int radiusKm = 10, int limit = 50)
+        Guid userId, int radiusKm = 10, int limit = 50, double? latitude = null, double? longitude = null)
     {
         var currentUser = await _dbContext.Users.FindAsync(userId);
         if (currentUser == null)
             throw new KeyNotFoundException($"User {userId} not found");
 
-        if (currentUser.Location == null)
-            throw new InvalidOperationException("Current user location not set");
+        // Search from where you are now when the app sends it, so you can look
+        // around before going live yourself
+        var center = latitude.HasValue && longitude.HasValue
+            ? GeometryFactory.CreatePoint(new Coordinate(longitude.Value, latitude.Value))
+            : currentUser.Location
+              ?? throw new InvalidOperationException("Turn on location so we can find players near you");
 
-        // Get nearby users using PostGIS spatial query
         var radiusMeters = radiusKm * 1000.0;
+        var now = DateTime.UtcNow;
 
         var nearbyUsers = await _dbContext.Users
             .Where(u =>
@@ -187,24 +222,29 @@ public class UserService : IUserService
                 u.IsActive &&
                 u.EmailVerifiedAt != null &&
                 u.IsAvailable &&
-                u.AvailabilityExpiresAt > DateTime.UtcNow &&
+                u.AvailabilityExpiresAt > now &&
                 u.Location != null &&
-                u.Location.Distance(currentUser.Location) <= radiusMeters &&
+                u.Location.Distance(center) <= radiusMeters &&
+                // Already playing with people right now
+                !_dbContext.GatheringMembers.Any(m =>
+                    m.UserId == u.Id &&
+                    m.Gathering.Status == GatheringStatus.Gathered &&
+                    m.Gathering.StartsAt <= now && m.Gathering.EndsAt > now) &&
                 !_dbContext.Blocks.Any(b =>
                     (b.BlockerId == userId && b.BlockedId == u.Id) ||
                     (b.BlockerId == u.Id && b.BlockedId == userId)))
-            .OrderBy(u => u.Location!.Distance(currentUser.Location))
+            .OrderBy(u => u.Location!.Distance(center))
             .Take(limit)
             .ToListAsync();
 
         var response = new NearbyUsersResponse
         {
-            Center = new LocationDto { Latitude = currentUser.Location.Y, Longitude = currentUser.Location.X }
+            Center = new LocationDto { Latitude = center.Y, Longitude = center.X }
         };
 
         foreach (var user in nearbyUsers)
         {
-            var distanceKm = Math.Round(GeoDistance.Kilometers(user.Location!, currentUser.Location), 2);
+            var distanceKm = Math.Round(GeoDistance.Kilometers(user.Location!, center), 2);
 
             response.Users.Add(new NearbyUserDto
             {
@@ -216,7 +256,9 @@ public class UserService : IUserService
                 FideRating = user.FideRating,
                 ChessComRating = user.ChessComRating,
                 LichessRating = user.LichessRating,
-                DistanceKm = (decimal)distanceKm
+                DistanceKm = (decimal)distanceKm,
+                AvailableUntil = user.AvailabilityExpiresAt,
+                PlaceKind = user.BeaconPlaceKind
             });
         }
 
@@ -231,8 +273,7 @@ public class UserService : IUserService
 
         foreach (var user in expiredUsers)
         {
-            user.IsAvailable = false;
-            user.AvailabilityExpiresAt = null;
+            TurnOffBeacon(user);
             user.UpdatedAt = DateTime.UtcNow;
         }
 
@@ -256,6 +297,7 @@ public class UserService : IUserService
             Bio = user.Bio,
             IsAvailable = user.IsAvailable,
             AvailabilityExpiresAt = user.AvailabilityExpiresAt,
+            BeaconPlaceName = user.IsAvailable ? user.BeaconPlaceName : null,
             FideId = user.FideId,
             FideRating = user.FideRating,
             ChessCom = user.ChessComUsername != null ? new ChessRatingDto

@@ -28,6 +28,8 @@ public class UserProfileResponse
 
     public bool IsAvailable { get; set; }
     public DateTime? AvailabilityExpiresAt { get; set; }
+    // The public place your beacon is at, while it's live
+    public string? BeaconPlaceName { get; set; }
 
     public string? FideId { get; set; }
     public int? FideRating { get; set; }

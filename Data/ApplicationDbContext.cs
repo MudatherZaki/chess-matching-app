@@ -187,6 +187,8 @@ public class ApplicationDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            entity.ToTable(t => t.HasCheckConstraint("ck_member_board_count", "board_count >= 0"));
         });
 
         modelBuilder.Entity<JoinRequest>(entity =>
@@ -221,6 +223,8 @@ public class ApplicationDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.RequesterId)
                 .OnDelete(DeleteBehavior.Cascade);
+
+            entity.ToTable(t => t.HasCheckConstraint("ck_join_request_board_count", "board_count >= 0"));
         });
 
         modelBuilder.Entity<JoinRequestRejection>(entity =>

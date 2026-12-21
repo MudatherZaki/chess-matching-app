@@ -155,6 +155,10 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
+                    b.Property<int>("BoardCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("board_count");
+
                     b.Property<DateTime>("JoinedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp without time zone")
@@ -167,7 +171,10 @@ namespace ChessApp.Backend.Migrations
                     b.HasIndex("UserId")
                         .HasDatabaseName("ix_gathering_members_user_id");
 
-                    b.ToTable("gathering_members", (string)null);
+                    b.ToTable("gathering_members", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_member_board_count", "board_count >= 0");
+                        });
                 });
 
             modelBuilder.Entity("ChessApp.Backend.Models.JoinRequest", b =>
@@ -180,6 +187,10 @@ namespace ChessApp.Backend.Migrations
                     b.Property<Guid?>("ApprovedById")
                         .HasColumnType("uuid")
                         .HasColumnName("approved_by_id");
+
+                    b.Property<int>("BoardCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("board_count");
 
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -228,7 +239,10 @@ namespace ChessApp.Backend.Migrations
                         .HasDatabaseName("ix_join_requests_gathering_id_requester_id")
                         .HasFilter("status = 'pending'");
 
-                    b.ToTable("join_requests", (string)null);
+                    b.ToTable("join_requests", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_join_request_board_count", "board_count >= 0");
+                        });
                 });
 
             modelBuilder.Entity("ChessApp.Backend.Models.JoinRequestRejection", b =>
@@ -581,10 +595,6 @@ namespace ChessApp.Backend.Migrations
                         .HasMaxLength(255)
                         .HasColumnType("character varying(255)")
                         .HasColumnName("full_name");
-
-                    b.Property<bool>("HasBoard")
-                        .HasColumnType("boolean")
-                        .HasColumnName("has_board");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")

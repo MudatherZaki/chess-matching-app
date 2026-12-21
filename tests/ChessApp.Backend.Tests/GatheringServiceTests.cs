@@ -331,4 +331,151 @@ public class GatheringServiceTests
         Assert.Equal(JoinRequestStatus.Expired, storedRequest.Status);
         Assert.Contains((newcomer.Id, "JoinRequestResolved:expired"), _notifier.Sent);
     }
+
+    // =====================================================
+    // BOARDS
+    // =====================================================
+
+    [Fact]
+    public async Task Create_CountsTheHostsBoards()
+    {
+        var host = await AddUserAsync("host");
+
+        var request = Tonight();
+        request.BoardCount = 2;
+        var gathering = await _service.CreateAsync(host.Id, request);
+
+        Assert.Equal(2, gathering.BoardCount);
+        Assert.Equal(2, gathering.Host.BoardCount);
+        Assert.Equal(2, Assert.Single(gathering.Members).BoardCount);
+        Assert.False(gathering.ShortOnBoards);
+    }
+
+    [Fact]
+    public async Task PendingRequest_DoesNotCountTowardBoards_UntilApproved()
+    {
+        var host = await AddUserAsync("host");
+        var guest = await AddUserAsync("guest");
+        var gathering = await _service.CreateAsync(host.Id, Tonight());
+
+        var request = await _service.RequestToJoinAsync(gathering.Id, guest.Id, new JoinGatheringRequest { BoardCount = 1 });
+
+        Assert.Equal(1, request.Requester.BoardCount);
+        Assert.Equal(0, (await _service.GetAsync(gathering.Id, host.Id)).BoardCount);
+
+        await _service.ApproveAsync(request.Id, host.Id);
+
+        var after = await _service.GetAsync(gathering.Id, host.Id);
+        Assert.Equal(1, after.BoardCount);
+        Assert.Equal(2, after.MemberCount);
+        Assert.Equal(1, after.Members.Single(m => m.Id == guest.Id).BoardCount);
+    }
+
+    [Fact]
+    public async Task Leaving_TakesYourBoardsWithYou()
+    {
+        var host = await AddUserAsync("host");
+        var guest = await AddUserAsync("guest");
+        var create = Tonight();
+        create.BoardCount = 1;
+        var gathering = await _service.CreateAsync(host.Id, create);
+        var request = await _service.RequestToJoinAsync(gathering.Id, guest.Id, new JoinGatheringRequest { BoardCount = 2 });
+        await _service.ApproveAsync(request.Id, host.Id);
+
+        await _service.LeaveAsync(gathering.Id, guest.Id);
+
+        Assert.Equal(1, (await _service.GetAsync(gathering.Id, host.Id)).BoardCount);
+    }
+
+    [Fact]
+    public async Task UpdateMyBoards_ChangesTheTotal_AndTellsEveryone()
+    {
+        var host = await AddUserAsync("host");
+        var guest = await AddUserAsync("guest");
+        var waiting = await AddUserAsync("waiting");
+        var create = Tonight();
+        create.BoardCount = 1;
+        var gathering = await _service.CreateAsync(host.Id, create);
+        var request = await _service.RequestToJoinAsync(gathering.Id, guest.Id, new JoinGatheringRequest());
+        await _service.ApproveAsync(request.Id, host.Id);
+        await _service.RequestToJoinAsync(gathering.Id, waiting.Id, new JoinGatheringRequest());
+        _notifier.Sent.Clear();
+
+        // The host forgot their board
+        var updated = await _service.UpdateMyBoardsAsync(gathering.Id, host.Id, 0);
+
+        Assert.Equal(0, updated.BoardCount);
+        Assert.True(updated.ShortOnBoards);
+        Assert.Contains((host.Id, "GatheringUpdated"), _notifier.Sent);
+        Assert.Contains((guest.Id, "GatheringUpdated"), _notifier.Sent);
+        Assert.Contains((waiting.Id, "GatheringUpdated"), _notifier.Sent);
+    }
+
+    [Fact]
+    public async Task UpdateMyBoards_IsForMembersOnly()
+    {
+        var host = await AddUserAsync("host");
+        var stranger = await AddUserAsync("stranger");
+        var gathering = await _service.CreateAsync(host.Id, Tonight());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.UpdateMyBoardsAsync(gathering.Id, stranger.Id, 1));
+    }
+
+    [Fact]
+    public async Task UpdateMyBoards_NotAfterTheGatheringIsOver()
+    {
+        var host = await AddUserAsync("host");
+        var gathering = await _service.CreateAsync(host.Id, Tonight());
+        await _service.EndAsync(gathering.Id, host.Id);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _service.UpdateMyBoardsAsync(gathering.Id, host.Id, 1));
+    }
+
+    [Theory]
+    [InlineData(1, 0, true)]
+    [InlineData(2, 1, false)]
+    [InlineData(3, 1, true)]
+    [InlineData(4, 2, false)]
+    [InlineData(5, 2, true)]
+    public void ShortOnBoards_WhenPlayersOutnumberTwiceTheBoards(int players, int boards, bool expected) =>
+        Assert.Equal(expected, Gathering.IsShortOnBoards(players, boards));
+
+    [Fact]
+    public async Task Nearby_WithHasBoards_ShowsOnlyGatheringsWithABoard()
+    {
+        var withBoard = await AddUserAsync("withBoard");
+        var without = await AddUserAsync("without");
+        var looking = await AddUserAsync("looking");
+
+        var create = Tonight();
+        create.BoardCount = 1;
+        var boarded = await _service.CreateAsync(withBoard.Id, create);
+        var bare = await _service.CreateAsync(without.Id, Tonight());
+
+        var all = await _service.GetNearbyAsync(looking.Id, 30.05, 31.24);
+        Assert.Equal(2, all.Count);
+
+        var filtered = await _service.GetNearbyAsync(looking.Id, 30.05, 31.24, hasBoards: true);
+        Assert.Equal(boarded.Id, Assert.Single(filtered.Gatherings).Id);
+        Assert.DoesNotContain(filtered.Gatherings, g => g.Id == bare.Id);
+    }
+
+    [Fact]
+    public async Task Nearby_WithHasBoards_FiltersBeforeTheLimit()
+    {
+        var looking = await AddUserAsync("looking");
+        // The earliest gathering has no board; the later one does
+        var early = await AddUserAsync("early");
+        await _service.CreateAsync(early.Id, Tonight(startHour: 1));
+        var late = await AddUserAsync("late");
+        var create = Tonight(startHour: 3);
+        create.BoardCount = 1;
+        var boarded = await _service.CreateAsync(late.Id, create);
+
+        var filtered = await _service.GetNearbyAsync(looking.Id, 30.05, 31.24, limit: 1, hasBoards: true);
+
+        Assert.Equal(boarded.Id, Assert.Single(filtered.Gatherings).Id);
+    }
 }

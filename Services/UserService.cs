@@ -19,7 +19,7 @@ public interface IUserService
     
     Task<SetAvailabilityResponse> SetAvailabilityAsync(Guid userId, SetAvailabilityRequest request);
     
-    Task<NearbyUsersResponse> FindNearbyUsersAsync(Guid userId, int radiusKm = 10, bool? hasBoard = null, int limit = 50);
+    Task<NearbyUsersResponse> FindNearbyUsersAsync(Guid userId, int radiusKm = 10, int limit = 50);
     
     Task ExpireOldAvailabilityAsync();
 }
@@ -68,7 +68,6 @@ public class UserService : IUserService
             FullName = user.FullName,
             PhotoUrl = user.PhotoUrl,
             Bio = user.Bio,
-            HasBoard = user.HasBoard,
             FideRating = user.FideRating,
             ChessComRating = user.ChessComRating,
             LichessRating = user.LichessRating,
@@ -90,9 +89,6 @@ public class UserService : IUserService
 
         if (!string.IsNullOrEmpty(request.Bio))
             user.Bio = request.Bio;
-
-        if (request.HasBoard.HasValue)
-            user.HasBoard = request.HasBoard.Value;
 
         if (!string.IsNullOrEmpty(request.FideId))
             user.FideId = request.FideId;
@@ -137,7 +133,6 @@ public class UserService : IUserService
             throw new KeyNotFoundException($"User {userId} not found");
 
         user.IsAvailable = request.IsAvailable;
-        user.HasBoard = request.HasBoard;
 
         if (request.IsAvailable)
         {
@@ -174,7 +169,7 @@ public class UserService : IUserService
     }
 
     public async Task<NearbyUsersResponse> FindNearbyUsersAsync(
-        Guid userId, int radiusKm = 10, bool? hasBoard = null, int limit = 50)
+        Guid userId, int radiusKm = 10, int limit = 50)
     {
         var currentUser = await _dbContext.Users.FindAsync(userId);
         if (currentUser == null)
@@ -211,9 +206,6 @@ public class UserService : IUserService
         {
             var distanceKm = Math.Round(GeoDistance.Kilometers(user.Location!, currentUser.Location), 2);
 
-            if (hasBoard.HasValue && user.HasBoard != hasBoard.Value)
-                continue;
-
             response.Users.Add(new NearbyUserDto
             {
                 Id = user.Id,
@@ -224,7 +216,6 @@ public class UserService : IUserService
                 FideRating = user.FideRating,
                 ChessComRating = user.ChessComRating,
                 LichessRating = user.LichessRating,
-                HasBoard = user.HasBoard,
                 DistanceKm = (decimal)distanceKm
             });
         }
@@ -265,7 +256,6 @@ public class UserService : IUserService
             Bio = user.Bio,
             IsAvailable = user.IsAvailable,
             AvailabilityExpiresAt = user.AvailabilityExpiresAt,
-            HasBoard = user.HasBoard,
             FideId = user.FideId,
             FideRating = user.FideRating,
             ChessCom = user.ChessComUsername != null ? new ChessRatingDto

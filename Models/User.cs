@@ -33,7 +33,6 @@ public class User
     // Availability
     public bool IsAvailable { get; set; } = false;
     public DateTime? AvailabilityExpiresAt { get; set; }
-    public bool HasBoard { get; set; } = false;
 
     // Chess credentials - FIDE
     public string? FideId { get; set; }

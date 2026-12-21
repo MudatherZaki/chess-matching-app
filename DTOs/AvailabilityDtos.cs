@@ -5,7 +5,6 @@ public class SetAvailabilityRequest
     public bool IsAvailable { get; set; }
     public double Latitude { get; set; }
     public double Longitude { get; set; }
-    public bool HasBoard { get; set; }
     public int ExpiresInHours { get; set; } = 4;
 }
 
@@ -35,7 +34,6 @@ public class NearbyUserDto
     public int? ChessComRating { get; set; }
     public int? LichessRating { get; set; }
 
-    public bool HasBoard { get; set; }
     public decimal DistanceKm { get; set; }
 }
 

@@ -8,11 +8,20 @@ public class CreateGatheringRequest
     public DateTime StartsAt { get; set; }
     public DateTime EndsAt { get; set; }
     public string? Note { get; set; }
+    // Boards the host is bringing
+    public int BoardCount { get; set; }
 }
 
 public class JoinGatheringRequest
 {
     public string? Message { get; set; }
+    // Boards the joiner will bring
+    public int BoardCount { get; set; }
+}
+
+public class UpdateMyBoardsRequest
+{
+    public int BoardCount { get; set; }
 }
 
 /// <summary>
@@ -25,7 +34,8 @@ public class GatheringPersonDto
     public string Username { get; set; } = null!;
     public string? FullName { get; set; }
     public string? PhotoUrl { get; set; }
-    public bool HasBoard { get; set; }
+    // Boards they're bringing to this gathering (or will bring, on a join request)
+    public int BoardCount { get; set; }
     public int? FideRating { get; set; }
     public int? ChessComRating { get; set; }
     public int? LichessRating { get; set; }
@@ -49,6 +59,10 @@ public class GatheringDto
 
     public List<GatheringPersonDto> Members { get; set; } = new();
     public int MemberCount => Members.Count;
+    // Sum of the boards approved members are bringing; pending requests don't count
+    public int BoardCount => Members.Sum(m => m.BoardCount);
+    // Players outnumber twice the boards, so it could use another board
+    public bool ShortOnBoards => ChessApp.Backend.Models.Gathering.IsShortOnBoards(MemberCount, BoardCount);
 
     public bool IsMember { get; set; }
     public bool IsHost { get; set; }

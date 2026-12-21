@@ -9,6 +9,7 @@ public class CreateGatheringRequestValidator : AbstractValidator<CreateGathering
     {
         RuleFor(x => x.VenueName).NotEmpty().MaximumLength(200);
         RuleFor(x => x.Note).MaximumLength(500);
+        RuleFor(x => x.BoardCount).InclusiveBetween(0, GatheringRules.MaxBoardsPerPerson);
 
         RuleFor(x => x.Latitude).InclusiveBetween(-90, 90);
         RuleFor(x => x.Longitude).InclusiveBetween(-180, 180);
@@ -34,5 +35,20 @@ public class JoinGatheringRequestValidator : AbstractValidator<JoinGatheringRequ
     public JoinGatheringRequestValidator()
     {
         RuleFor(x => x.Message).MaximumLength(500);
+        RuleFor(x => x.BoardCount).InclusiveBetween(0, GatheringRules.MaxBoardsPerPerson);
     }
+}
+
+public class UpdateMyBoardsRequestValidator : AbstractValidator<UpdateMyBoardsRequest>
+{
+    public UpdateMyBoardsRequestValidator()
+    {
+        RuleFor(x => x.BoardCount).InclusiveBetween(0, GatheringRules.MaxBoardsPerPerson);
+    }
+}
+
+public static class GatheringRules
+{
+    // Generous: a club organiser might bring a bag of sets, but not a hundred
+    public const int MaxBoardsPerPerson = 20;
 }

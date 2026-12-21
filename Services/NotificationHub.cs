@@ -79,8 +79,7 @@ public class NotificationHub : Hub
         var payload = new UserAvailabilityChangedPayload
         {
             UserId = userId,
-            IsAvailable = isAvailable,
-            HasBoard = isAvailable // You might want to track this separately
+            IsAvailable = isAvailable
         };
 
         // Broadcast to all clients

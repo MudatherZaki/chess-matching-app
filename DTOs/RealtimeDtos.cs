@@ -10,7 +10,6 @@ public class UserAvailabilityChangedPayload
 {
     public Guid UserId { get; set; }
     public bool IsAvailable { get; set; }
-    public bool HasBoard { get; set; }
 }
 
 public class UserCameOnlinePayload
@@ -39,4 +38,6 @@ public class GatheringUpdatedPayload
     public Guid GatheringId { get; set; }
     public string Status { get; set; } = null!;
     public int MemberCount { get; set; }
+    public int BoardCount { get; set; }
+    public bool ShortOnBoards { get; set; }
 }

@@ -33,6 +33,14 @@ public class Gathering
     public virtual List<JoinRequest> JoinRequests { get; set; } = new();
 
     public bool IsActive => Status is GatheringStatus.Open or GatheringStatus.Gathered;
+
+    public int BoardCount => Members.Sum(m => m.BoardCount);
+
+    /// <summary>
+    /// Two players share a board, so a gathering could use another one once
+    /// players outnumber twice its boards.
+    /// </summary>
+    public static bool IsShortOnBoards(int players, int boards) => players > boards * 2;
 }
 
 public class GatheringMember
@@ -44,6 +52,10 @@ public class GatheringMember
     public virtual User User { get; set; } = null!;
 
     public DateTime JoinedAt { get; set; } = DateTime.UtcNow;
+
+    // How many boards this person is bringing to this gathering. It's per
+    // gathering because someone may have a board on them one day and not the next.
+    public int BoardCount { get; set; }
 }
 
 /// <summary>
@@ -62,6 +74,9 @@ public class JoinRequest
     public virtual User Requester { get; set; } = null!;
 
     public string? Message { get; set; }
+
+    // Boards they say they'll bring. Counts toward the gathering only once approved.
+    public int BoardCount { get; set; }
 
     public JoinRequestStatus Status { get; set; } = JoinRequestStatus.Pending;
     public DateTime ExpiresAt { get; set; }

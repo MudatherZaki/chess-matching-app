@@ -13,17 +13,6 @@ public class BeaconTests
 {
     private static readonly GeometryFactory Geometry = new(new PrecisionModel(), 4326);
 
-    private sealed class FakePlaces : IPublicPlaceService
-    {
-        public int MaxDistanceMeters => 150;
-
-        public Task<List<PublicPlaceDto>> FindNearbyAsync(double latitude, double longitude, CancellationToken ct = default) =>
-            Task.FromResult(new List<PublicPlaceDto>
-            {
-                new() { Ref = "node/1", Name = "Cafe Riche", Kind = "Cafe", Latitude = 30.0446, Longitude = 31.2358, DistanceMeters = 25 }
-            });
-    }
-
     private readonly ApplicationDbContext _db;
     private readonly UserService _users;
 
@@ -33,7 +22,7 @@ public class BeaconTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _db = new ApplicationDbContext(options);
-        _users = new UserService(_db, null!, new FakePlaces(), NullLogger<UserService>.Instance);
+        _users = new UserService(_db, null!, NullLogger<UserService>.Instance);
     }
 
     private async Task<User> AddUserAsync(string username)
@@ -51,52 +40,38 @@ public class BeaconTests
         return user;
     }
 
-    private static SetAvailabilityRequest GoLive(string? placeRef) => new()
+    private static SetAvailabilityRequest GoLive() => new()
     {
         IsAvailable = true,
-        Latitude = 30.0444,
-        Longitude = 31.2357,
-        ExpiresInHours = 2,
-        PlaceRef = placeRef
+        Latitude = 30.0446,
+        Longitude = 31.2358,
+        ExpiresInHours = 2
     };
 
     [Fact]
-    public async Task GoingLive_SitsTheBeaconAtThePublicPlace()
+    public async Task GoingLive_PutsTheBeaconWhereYouAre()
     {
         var me = await AddUserAsync("me");
 
-        var response = await _users.SetAvailabilityAsync(me.Id, GoLive("node/1"));
+        await _users.SetAvailabilityAsync(me.Id, GoLive());
 
-        Assert.Equal("Cafe Riche", response.Place!.Name);
         var stored = (await _db.Users.FindAsync(me.Id))!;
         Assert.True(stored.IsAvailable);
-        Assert.Equal("Cafe Riche", stored.BeaconPlaceName);
         Assert.Equal(30.0446, stored.Location!.Y);
         Assert.Equal(31.2358, stored.Location.X);
     }
 
-    [Theory]
-    [InlineData(null)]
-    [InlineData("node/999")]
-    public async Task GoingLive_WithoutANearbyPublicPlace_IsRefused(string? placeRef)
-    {
-        var me = await AddUserAsync("me");
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => _users.SetAvailabilityAsync(me.Id, GoLive(placeRef)));
-        Assert.False((await _db.Users.FindAsync(me.Id))!.IsAvailable);
-    }
-
     [Fact]
-    public async Task GoingOffline_ClearsThePlace()
+    public async Task GoingOffline_TurnsTheBeaconOff()
     {
         var me = await AddUserAsync("me");
-        await _users.SetAvailabilityAsync(me.Id, GoLive("node/1"));
+        await _users.SetAvailabilityAsync(me.Id, GoLive());
 
         await _users.SetAvailabilityAsync(me.Id, new SetAvailabilityRequest { IsAvailable = false });
 
         var stored = (await _db.Users.FindAsync(me.Id))!;
         Assert.False(stored.IsAvailable);
-        Assert.Null(stored.BeaconPlaceName);
+        Assert.Null(stored.AvailabilityExpiresAt);
     }
 
     [Fact]
@@ -104,13 +79,12 @@ public class BeaconTests
     {
         var me = await AddUserAsync("me");
         var them = await AddUserAsync("them");
-        await _users.SetAvailabilityAsync(them.Id, GoLive("node/1"));
+        await _users.SetAvailabilityAsync(them.Id, GoLive());
 
         var nearby = await _users.FindNearbyUsersAsync(me.Id, 5, 50, 30.0444, 31.2357);
 
         var found = Assert.Single(nearby.Users);
         Assert.Equal(them.Id, found.Id);
-        Assert.Equal("Cafe", found.PlaceKind);
         Assert.Equal(30.0444, nearby.Center.Latitude);
     }
 
@@ -119,7 +93,7 @@ public class BeaconTests
     {
         var me = await AddUserAsync("me");
         var them = await AddUserAsync("them");
-        await _users.SetAvailabilityAsync(them.Id, GoLive("node/1"));
+        await _users.SetAvailabilityAsync(them.Id, GoLive());
         var now = DateTime.UtcNow;
         var gathering = new Gathering
         {

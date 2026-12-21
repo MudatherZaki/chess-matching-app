@@ -42,9 +42,6 @@ public class QuickMatchServiceTests
             user.IsAvailable = true;
             user.AvailabilityExpiresAt = DateTime.UtcNow.AddHours(2);
             user.Location = Geometry.CreatePoint(new Coordinate(31.2357, 30.0444));
-            user.BeaconPlaceName = $"{username}'s cafe";
-            user.BeaconPlaceRef = "node/1";
-            user.BeaconPlaceKind = "Cafe";
         }
         _db.Users.Add(user);
         await _db.SaveChangesAsync();
@@ -60,7 +57,7 @@ public class QuickMatchServiceTests
     };
 
     [Fact]
-    public async Task Send_ToLiveBeacon_ReachesThemWithDistanceAndPlaceKind()
+    public async Task Send_ToLiveBeacon_ReachesThemWithDistance()
     {
         var me = await AddUserAsync("me", beacon: false);
         var them = await AddUserAsync("them");
@@ -68,7 +65,6 @@ public class QuickMatchServiceTests
         var sent = await _service.SendAsync(me.Id, To(them));
 
         Assert.Equal("pending", sent.Status);
-        Assert.Equal("Cafe", sent.PlaceKind);
         Assert.True(sent.DistanceKm > 0);
         Assert.Contains((them.Id, "QuickMatchReceived"), _notifier.Sent);
         Assert.True(sent.ExpiresAt <= DateTime.UtcNow + QuickMatchService.RequestLifetime);
@@ -109,7 +105,7 @@ public class QuickMatchServiceTests
     }
 
     [Fact]
-    public async Task Accept_StartsAGatheringAtTheAcceptersPlace_WithBothOfThem()
+    public async Task Accept_StartsAGatheringWhereTheAccepterIs_WithBothOfThem()
     {
         var me = await AddUserAsync("me");
         var them = await AddUserAsync("them");
@@ -121,7 +117,8 @@ public class QuickMatchServiceTests
         var gathering = await _db.Gatherings.Include(g => g.Members).SingleAsync(g => g.Id == accepted.GatheringId);
         Assert.Equal(GatheringStatus.Gathered, gathering.Status);
         Assert.Equal(them.Id, gathering.HostId);
-        Assert.Equal("them's cafe", gathering.VenueName);
+        Assert.Equal("@them's spot", gathering.VenueName);
+        Assert.Equal(them.Location, gathering.Location);
         Assert.Equal(3, gathering.BoardCount);
         Assert.Equal(new[] { me.Id, them.Id }.OrderBy(x => x), gathering.Members.Select(m => m.UserId).OrderBy(x => x));
         Assert.True(gathering.StartsAt <= DateTime.UtcNow);
@@ -142,7 +139,7 @@ public class QuickMatchServiceTests
         Assert.False((await _db.Users.FindAsync(me.Id))!.IsAvailable);
         var themNow = (await _db.Users.FindAsync(them.Id))!;
         Assert.False(themNow.IsAvailable);
-        Assert.Null(themNow.BeaconPlaceName);
+        Assert.Null(themNow.AvailabilityExpiresAt);
         Assert.Contains((me.Id, "BeaconOff"), _notifier.Sent);
         Assert.Contains((them.Id, "BeaconOff"), _notifier.Sent);
         Assert.Equal(QuickMatchStatus.Cancelled, (await _db.QuickMatchRequests.FindAsync(theirOther.Id))!.Status);

@@ -26,9 +26,6 @@ public class QuickMatchDto
     public GatheringPersonDto Recipient { get; set; } = null!;
     // How far the sender is from the recipient's place
     public decimal DistanceKm { get; set; }
-    // Kind of public place you'd meet at (Cafe, Park...). The place itself is
-    // shown on the gathering once accepted.
-    public string? PlaceKind { get; set; }
     public string Status { get; set; } = null!;
     public DateTime ExpiresAt { get; set; }
     public DateTime CreatedAt { get; set; }

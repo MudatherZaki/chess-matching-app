@@ -585,21 +585,6 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("availability_expires_at");
 
-                    b.Property<string>("BeaconPlaceKind")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("beacon_place_kind");
-
-                    b.Property<string>("BeaconPlaceName")
-                        .HasMaxLength(200)
-                        .HasColumnType("character varying(200)")
-                        .HasColumnName("beacon_place_name");
-
-                    b.Property<string>("BeaconPlaceRef")
-                        .HasMaxLength(50)
-                        .HasColumnType("character varying(50)")
-                        .HasColumnName("beacon_place_ref");
-
                     b.Property<string>("Bio")
                         .HasColumnType("text")
                         .HasColumnName("bio");

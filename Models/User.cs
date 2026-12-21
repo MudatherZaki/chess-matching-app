@@ -33,13 +33,6 @@ public class User
     // Availability
     public bool IsAvailable { get; set; } = false;
     public DateTime? AvailabilityExpiresAt { get; set; }
-    // The public place the beacon was dropped at (Location is its point).
-    // Only shown to someone once they're matched with this player.
-    public string? BeaconPlaceName { get; set; }
-    // The place's OpenStreetMap reference, e.g. "node/123"
-    public string? BeaconPlaceRef { get; set; }
-    // Cafe, Park, Library... Shown to nearby players before they match
-    public string? BeaconPlaceKind { get; set; }
 
     // Chess credentials - FIDE
     public string? FideId { get; set; }

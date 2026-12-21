@@ -34,7 +34,7 @@ public class QuickMatchesController : ControllerBase
     public Task<IActionResult> GetMine() =>
         Run("fetch quick matches", async userId => Ok(await _quickMatches.GetMineAsync(userId)));
 
-    /// <summary>Accept: starts a gathering at your beacon's place with the two of you</summary>
+    /// <summary>Accept: starts a gathering where your beacon is, with the two of you</summary>
     [HttpPost("{id}/accept")]
     [ProducesResponseType(typeof(QuickMatchDto), StatusCodes.Status200OK)]
     public Task<IActionResult> Accept(Guid id, [FromBody] AcceptQuickMatchRequest request) =>

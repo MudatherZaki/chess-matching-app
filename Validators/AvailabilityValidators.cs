@@ -19,12 +19,6 @@ public class SetAvailabilityRequestValidator : AbstractValidator<SetAvailability
             .InclusiveBetween(-180, 180)
             .When(x => x.IsAvailable);
 
-        RuleFor(x => x.PlaceRef)
-            .NotEmpty()
-            .WithMessage("Pick the public place you're at to go live")
-            .MaximumLength(50)
-            .When(x => x.IsAvailable);
-
         RuleFor(x => x.ExpiresInHours)
             .InclusiveBetween(1, 24)
             .WithMessage("Availability must expire between 1 and 24 hours from now");

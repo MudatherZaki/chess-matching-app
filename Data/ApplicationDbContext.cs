@@ -73,9 +73,6 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.ChessComUrl).HasMaxLength(255);
             entity.Property(e => e.LichessUsername).HasMaxLength(100);
             entity.Property(e => e.LichessUrl).HasMaxLength(255);
-            entity.Property(e => e.BeaconPlaceName).HasMaxLength(200);
-            entity.Property(e => e.BeaconPlaceRef).HasMaxLength(50);
-            entity.Property(e => e.BeaconPlaceKind).HasMaxLength(50);
 
             // Device tokens array
             entity.Property(e => e.DeviceTokens)

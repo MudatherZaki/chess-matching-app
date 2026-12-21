@@ -186,7 +186,7 @@ public class UserService : IUserService
         // Get nearby users using PostGIS spatial query
         var radiusMeters = radiusKm * 1000.0;
 
-        var nearbyUsers = await _dbContext.Users
+        var query = _dbContext.Users
             .Where(u =>
                 u.Id != userId &&
                 u.IsActive &&
@@ -197,7 +197,13 @@ public class UserService : IUserService
                 u.Location.Distance(currentUser.Location) <= radiusMeters &&
                 !_dbContext.Blocks.Any(b =>
                     (b.BlockerId == userId && b.BlockedId == u.Id) ||
-                    (b.BlockerId == u.Id && b.BlockedId == userId)))
+                    (b.BlockerId == u.Id && b.BlockedId == userId)));
+
+        // Filter in the query, before Take, so the limit counts only matching players
+        if (hasBoard.HasValue)
+            query = query.Where(u => u.HasBoard == hasBoard.Value);
+
+        var nearbyUsers = await query
             .OrderBy(u => u.Location!.Distance(currentUser.Location))
             .Take(limit)
             .ToListAsync();
@@ -210,9 +216,6 @@ public class UserService : IUserService
         foreach (var user in nearbyUsers)
         {
             var distanceKm = Math.Round(GeoDistance.Kilometers(user.Location!, currentUser.Location), 2);
-
-            if (hasBoard.HasValue && user.HasBoard != hasBoard.Value)
-                continue;
 
             response.Users.Add(new NearbyUserDto
             {

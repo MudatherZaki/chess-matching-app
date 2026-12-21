@@ -75,7 +75,7 @@ public class AvailabilityController : ControllerBase
         if (latitude is < -90 or > 90 || longitude is < -180 or > 180)
             return BadRequest(new ErrorResponse { Error = "ValidationError", Message = "Invalid coordinates" });
 
-        radiusKm = Math.Clamp(radiusKm, 1, 50);
+        radiusKm = Math.Clamp(radiusKm, 1, SearchRules.MaxRadiusKm);
         limit = Math.Clamp(limit, 1, 100);
 
         try

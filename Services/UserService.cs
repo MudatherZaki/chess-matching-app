@@ -33,18 +33,15 @@ public class UserService : IUserService
 {
     private readonly ApplicationDbContext _dbContext;
     private readonly IPhotoStorageService _photoStorageService;
-    private readonly IPublicPlaceService _publicPlaces;
     private readonly ILogger<UserService> _logger;
 
     public UserService(
         ApplicationDbContext dbContext,
         IPhotoStorageService photoStorageService,
-        IPublicPlaceService publicPlaces,
         ILogger<UserService> logger)
     {
         _dbContext = dbContext;
         _photoStorageService = photoStorageService;
-        _publicPlaces = publicPlaces;
         _logger = logger;
     }
 
@@ -140,26 +137,10 @@ public class UserService : IUserService
         if (user == null)
             throw new KeyNotFoundException($"User {userId} not found");
 
-        PublicPlaceDto? place = null;
-
         if (request.IsAvailable)
         {
-            // Beacons sit at a public place near you, so anyone who quick
-            // matches with you meets you somewhere public. Re-check the pick
-            // against the places around your GPS position.
-            if (string.IsNullOrWhiteSpace(request.PlaceRef))
-                throw new InvalidOperationException("Pick the public place you're at to go live");
-
-            var nearby = await _publicPlaces.FindNearbyAsync(request.Latitude, request.Longitude);
-            place = nearby.FirstOrDefault(p => p.Ref == request.PlaceRef)
-                ?? throw new InvalidOperationException(
-                    $"That place isn't a public place within {_publicPlaces.MaxDistanceMeters} m of you. Pick one from the list.");
-
             user.IsAvailable = true;
-            user.Location = GeometryFactory.CreatePoint(new Coordinate(place.Longitude, place.Latitude));
-            user.BeaconPlaceName = place.Name;
-            user.BeaconPlaceRef = place.Ref;
-            user.BeaconPlaceKind = place.Kind;
+            user.Location = GeometryFactory.CreatePoint(new Coordinate(request.Longitude, request.Latitude));
             user.LastLocationUpdate = DateTime.UtcNow;
             user.AvailabilityExpiresAt = DateTime.UtcNow.AddHours(request.ExpiresInHours);
         }
@@ -179,11 +160,9 @@ public class UserService : IUserService
             ExpiresAt = user.AvailabilityExpiresAt ?? DateTime.UtcNow,
             Location = new LocationDto
             {
-                Latitude = place?.Latitude ?? request.Latitude,
-                Longitude = place?.Longitude ?? request.Longitude,
-                Address = place?.Name
-            },
-            Place = place
+                Latitude = request.Latitude,
+                Longitude = request.Longitude
+            }
         };
     }
 
@@ -192,9 +171,6 @@ public class UserService : IUserService
     {
         user.IsAvailable = false;
         user.AvailabilityExpiresAt = null;
-        user.BeaconPlaceName = null;
-        user.BeaconPlaceRef = null;
-        user.BeaconPlaceKind = null;
     }
 
     private static readonly GeometryFactory GeometryFactory = new(new PrecisionModel(), 4326);
@@ -257,8 +233,7 @@ public class UserService : IUserService
                 ChessComRating = user.ChessComRating,
                 LichessRating = user.LichessRating,
                 DistanceKm = (decimal)distanceKm,
-                AvailableUntil = user.AvailabilityExpiresAt,
-                PlaceKind = user.BeaconPlaceKind
+                AvailableUntil = user.AvailabilityExpiresAt
             });
         }
 
@@ -297,7 +272,6 @@ public class UserService : IUserService
             Bio = user.Bio,
             IsAvailable = user.IsAvailable,
             AvailabilityExpiresAt = user.AvailabilityExpiresAt,
-            BeaconPlaceName = user.IsAvailable ? user.BeaconPlaceName : null,
             FideId = user.FideId,
             FideRating = user.FideRating,
             ChessCom = user.ChessComUsername != null ? new ChessRatingDto

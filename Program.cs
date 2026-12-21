@@ -144,15 +144,6 @@ else
 builder.Services.AddScoped<IEmailVerificationService, EmailVerificationService>();
 builder.Services.AddHostedService<UnverifiedAccountCleanupWorker>();
 
-// Public places (OpenStreetMap) that beacons can be dropped at
-builder.Services.Configure<PublicPlaceOptions>(builder.Configuration.GetSection("PublicPlaces"));
-builder.Services.AddHttpClient<IPublicPlaceService, OverpassPublicPlaceService>((sp, client) =>
-{
-    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<PublicPlaceOptions>>().Value;
-    client.Timeout = TimeSpan.FromSeconds(15);
-    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
-});
-
 // Lichess account linking (OAuth PKCE)
 builder.Services.Configure<LichessOptions>(builder.Configuration.GetSection("Lichess"));
 builder.Services.AddMemoryCache();

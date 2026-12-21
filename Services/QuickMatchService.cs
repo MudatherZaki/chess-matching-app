@@ -8,7 +8,7 @@ namespace ChessApp.Backend.Services;
 
 /// <summary>
 /// Quick matches from the beacon tab: ask a player whose beacon is live to
-/// play right now. If they accept, a gathering starts at their public place
+/// play right now. If they accept, a gathering starts where their beacon is,
 /// with the two of you in it.
 /// </summary>
 public interface IQuickMatchService
@@ -119,7 +119,7 @@ public class QuickMatchService : IQuickMatchService
 
         var recipient = quickMatch.Recipient;
         if (!BeaconLive(recipient, now))
-            throw new InvalidOperationException("Your beacon is off. Go live at a public place to accept quick matches.");
+            throw new InvalidOperationException("Your beacon is off. Go live again to accept quick matches.");
 
         // They may have blocked each other since it was sent
         if (await IsBlockedAsync(quickMatch.SenderId, userId))
@@ -130,13 +130,14 @@ public class QuickMatchService : IQuickMatchService
             throw new KeyNotFoundException($"Quick match {requestId} not found");
         }
 
-        // Meet at the accepter's public place
+        // Meet where the accepter's beacon is. The app reminds both of them
+        // to make it somewhere public.
         var gathering = await _gatherings.CreateMatchedAsync(
             host: recipient,
             hostBoards: request.BoardCount,
             guest: quickMatch.Sender,
             guestBoards: quickMatch.SenderBoardCount,
-            venueName: recipient.BeaconPlaceName!,
+            venueName: $"@{recipient.Username}'s spot",
             location: recipient.Location!,
             duration: GatheringLength);
 
@@ -270,8 +271,7 @@ public class QuickMatchService : IQuickMatchService
     private static bool BeaconLive(User user, DateTime now) =>
         user.IsAvailable &&
         user.AvailabilityExpiresAt > now &&
-        user.Location != null &&
-        user.BeaconPlaceName != null;
+        user.Location != null;
 
     private Task<bool> IsBlockedAsync(Guid a, Guid b) =>
         _dbContext.Blocks.AnyAsync(x =>
@@ -296,7 +296,6 @@ public class QuickMatchService : IQuickMatchService
         Sender = GatheringService.MapToPerson(request.Sender, request.SenderBoardCount),
         Recipient = GatheringService.MapToPerson(request.Recipient, 0),
         DistanceKm = request.DistanceKm,
-        PlaceKind = request.Recipient.BeaconPlaceKind,
         Status = request.Status.ToString().ToLowerInvariant(),
         ExpiresAt = request.ExpiresAt,
         CreatedAt = request.CreatedAt,

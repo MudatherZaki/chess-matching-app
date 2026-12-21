@@ -44,8 +44,7 @@ public class AvailabilityController : ControllerBase
                 new UserAvailabilityChangedPayload
                 {
                     UserId = userId,
-                    IsAvailable = request.IsAvailable,
-                    HasBoard = request.HasBoard
+                    IsAvailable = request.IsAvailable
                 });
 
             return Ok(response);
@@ -68,13 +67,12 @@ public class AvailabilityController : ControllerBase
     [ProducesResponseType(typeof(NearbyUsersResponse), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetNearby(
         [FromQuery] int radiusKm = 10,
-        [FromQuery] bool? hasBoard = null,
         [FromQuery] int limit = 50)
     {
         try
         {
             var userId = GetUserId();
-            var response = await _userService.FindNearbyUsersAsync(userId, radiusKm, hasBoard, limit);
+            var response = await _userService.FindNearbyUsersAsync(userId, radiusKm, limit);
             return Ok(response);
         }
         catch (InvalidOperationException ex)

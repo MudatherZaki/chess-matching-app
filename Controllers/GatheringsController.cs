@@ -32,6 +32,7 @@ public class GatheringsController : ControllerBase
 
     /// <summary>
     /// Active gatherings near a point. Non-members see only an approximate area.
+    /// With hasBoards=true, only gatherings where someone is bringing a board.
     /// </summary>
     [HttpGet("nearby")]
     [ProducesResponseType(typeof(GatheringsResponse), StatusCodes.Status200OK)]
@@ -39,7 +40,8 @@ public class GatheringsController : ControllerBase
         [FromQuery] double latitude,
         [FromQuery] double longitude,
         [FromQuery] int radiusKm = 10,
-        [FromQuery] int limit = 50)
+        [FromQuery] int limit = 50,
+        [FromQuery] bool hasBoards = false)
     {
         if (latitude is < -90 or > 90 || longitude is < -180 or > 180)
             return Task.FromResult<IActionResult>(BadRequest(new ErrorResponse
@@ -52,7 +54,7 @@ public class GatheringsController : ControllerBase
         limit = Math.Clamp(limit, 1, 100);
 
         return Run("fetch nearby gatherings", async userId =>
-            Ok(await _gatheringService.GetNearbyAsync(userId, latitude, longitude, radiusKm, limit)));
+            Ok(await _gatheringService.GetNearbyAsync(userId, latitude, longitude, radiusKm, limit, hasBoards)));
     }
 
     /// <summary>
@@ -78,6 +80,16 @@ public class GatheringsController : ControllerBase
     public Task<IActionResult> Join(Guid id, [FromBody] JoinGatheringRequest? request) =>
         Run("request to join", async userId =>
             StatusCode(201, await _gatheringService.RequestToJoinAsync(id, userId, request ?? new JoinGatheringRequest())));
+
+    /// <summary>
+    /// Members: change how many boards you're bringing, e.g. if you forgot yours
+    /// </summary>
+    [HttpPut("{id}/boards")]
+    [ProducesResponseType(typeof(GatheringDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ErrorResponse), StatusCodes.Status400BadRequest)]
+    public Task<IActionResult> UpdateMyBoards(Guid id, [FromBody] UpdateMyBoardsRequest request) =>
+        Run("update your boards", async userId =>
+            Ok(await _gatheringService.UpdateMyBoardsAsync(id, userId, request.BoardCount)));
 
     [HttpPost("{id}/leave")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

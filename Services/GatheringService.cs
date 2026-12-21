@@ -10,7 +10,8 @@ public interface IGatheringService
 {
     Task<GatheringDto> CreateAsync(Guid hostId, CreateGatheringRequest request);
 
-    Task<GatheringsResponse> GetNearbyAsync(Guid userId, double latitude, double longitude, int radiusKm = 10, int limit = 50);
+    Task<GatheringsResponse> GetNearbyAsync(
+        Guid userId, double latitude, double longitude, int radiusKm = 10, int limit = 50, bool hasBoards = false);
 
     Task<GatheringsResponse> GetMineAsync(Guid userId);
 
@@ -27,6 +28,8 @@ public interface IGatheringService
     Task<JoinRequestDto> RejectAsync(Guid requestId, Guid userId);
 
     Task WithdrawAsync(Guid requestId, Guid userId);
+
+    Task<GatheringDto> UpdateMyBoardsAsync(Guid gatheringId, Guid userId, int boardCount);
 
     Task LeaveAsync(Guid gatheringId, Guid userId);
 
@@ -80,7 +83,13 @@ public class GatheringService : IGatheringService
             CreatedAt = now,
             UpdatedAt = now
         };
-        gathering.Members.Add(new GatheringMember { GatheringId = gathering.Id, UserId = hostId, JoinedAt = now });
+        gathering.Members.Add(new GatheringMember
+        {
+            GatheringId = gathering.Id,
+            UserId = hostId,
+            JoinedAt = now,
+            BoardCount = request.BoardCount
+        });
 
         _dbContext.Gatherings.Add(gathering);
         await _dbContext.SaveChangesAsync();
@@ -91,7 +100,7 @@ public class GatheringService : IGatheringService
     }
 
     public async Task<GatheringsResponse> GetNearbyAsync(
-        Guid userId, double latitude, double longitude, int radiusKm = 10, int limit = 50)
+        Guid userId, double latitude, double longitude, int radiusKm = 10, int limit = 50, bool hasBoards = false)
     {
         var origin = CreatePoint(latitude, longitude);
         var radiusMeters = radiusKm * 1000.0;
@@ -99,6 +108,8 @@ public class GatheringService : IGatheringService
 
         var gatherings = await ActiveGatherings(now)
             .Where(g => g.Location.Distance(origin) <= radiusMeters)
+            // Filter before the limit so a filtered search still fills its page
+            .Where(g => !hasBoards || g.Members.Any(m => m.BoardCount > 0))
             .OrderBy(g => g.StartsAt)
             .Take(limit)
             .ToListAsync();
@@ -213,6 +224,7 @@ public class GatheringService : IGatheringService
             GatheringId = gatheringId,
             RequesterId = userId,
             Message = request.Message,
+            BoardCount = request.BoardCount,
             Status = JoinRequestStatus.Pending,
             ExpiresAt = Min(now + JoinRequestLifetime, gathering.EndsAt),
             CreatedAt = now
@@ -297,7 +309,13 @@ public class GatheringService : IGatheringService
         joinRequest.ApprovedById = userId;
         joinRequest.RespondedAt = now;
 
-        gathering.Members.Add(new GatheringMember { GatheringId = gathering.Id, UserId = requesterId, JoinedAt = now });
+        gathering.Members.Add(new GatheringMember
+        {
+            GatheringId = gathering.Id,
+            UserId = requesterId,
+            JoinedAt = now,
+            BoardCount = joinRequest.BoardCount
+        });
         gathering.Status = GatheringStatus.Gathered;
         gathering.UpdatedAt = now;
 
@@ -372,6 +390,27 @@ public class GatheringService : IGatheringService
         joinRequest.Status = JoinRequestStatus.Withdrawn;
         joinRequest.RespondedAt = DateTime.UtcNow;
         await _dbContext.SaveChangesAsync();
+    }
+
+    public async Task<GatheringDto> UpdateMyBoardsAsync(Guid gatheringId, Guid userId, int boardCount)
+    {
+        var gathering = await LoadGatheringAsync(gatheringId);
+
+        var member = gathering.Members.FirstOrDefault(m => m.UserId == userId)
+            ?? throw new InvalidOperationException("You're not in this gathering");
+
+        if (!gathering.IsActive)
+            throw new InvalidOperationException("This gathering is already over");
+
+        if (member.BoardCount != boardCount)
+        {
+            member.BoardCount = boardCount;
+            gathering.UpdatedAt = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync();
+            await NotifyGatheringUpdatedAsync(gathering);
+        }
+
+        return await GetAsync(gatheringId, userId);
     }
 
     public async Task LeaveAsync(Guid gatheringId, Guid userId)
@@ -590,15 +629,30 @@ public class GatheringService : IGatheringService
         return pending.ToDictionary(r => r.GatheringId, r => r.Id);
     }
 
-    private Task NotifyGatheringUpdatedAsync(Gathering gathering) =>
-        _notifier.GatheringUpdatedAsync(
-            gathering.Members.Select(m => m.UserId),
+    /// <summary>
+    /// Tells members, and anyone still waiting to get in, the gathering's new
+    /// status and totals, so player and board counts stay current on their screens.
+    /// </summary>
+    private async Task NotifyGatheringUpdatedAsync(Gathering gathering)
+    {
+        var now = DateTime.UtcNow;
+        var waiting = await _dbContext.JoinRequests
+            .Where(r => r.GatheringId == gathering.Id && r.Status == JoinRequestStatus.Pending && r.ExpiresAt > now)
+            .Select(r => r.RequesterId)
+            .ToListAsync();
+
+        var boards = gathering.BoardCount;
+        await _notifier.GatheringUpdatedAsync(
+            gathering.Members.Select(m => m.UserId).Concat(waiting).Distinct(),
             new GatheringUpdatedPayload
             {
                 GatheringId = gathering.Id,
                 Status = FormatStatus(gathering.Status),
-                MemberCount = gathering.Members.Count
+                MemberCount = gathering.Members.Count,
+                BoardCount = boards,
+                ShortOnBoards = Gathering.IsShortOnBoards(gathering.Members.Count, boards)
             });
+    }
 
     private static Point CreatePoint(double latitude, double longitude)
     {
@@ -618,7 +672,9 @@ public class GatheringService : IGatheringService
         return new GatheringDto
         {
             Id = gathering.Id,
-            Host = MapToPerson(gathering.Host),
+            Host = MapToPerson(
+                gathering.Host,
+                gathering.Members.FirstOrDefault(m => m.UserId == gathering.HostId)?.BoardCount ?? 0),
             Status = FormatStatus(gathering.Status),
             StartsAt = gathering.StartsAt,
             EndsAt = gathering.EndsAt,
@@ -636,7 +692,7 @@ public class GatheringService : IGatheringService
             DistanceKm = viewerLocation != null ? RoundedDistance(viewerLocation, gathering.Location) : null,
             Members = gathering.Members
                 .OrderBy(m => m.JoinedAt)
-                .Select(m => MapToPerson(m.User))
+                .Select(m => MapToPerson(m.User, m.BoardCount))
                 .ToList(),
             IsMember = isMember,
             IsHost = gathering.HostId == viewerId,
@@ -658,20 +714,20 @@ public class GatheringService : IGatheringService
     {
         Id = request.Id,
         GatheringId = request.GatheringId,
-        Requester = MapToPerson(request.Requester),
+        Requester = MapToPerson(request.Requester, request.BoardCount),
         Message = request.Message,
         Status = FormatStatus(request.Status),
         ExpiresAt = request.ExpiresAt,
         CreatedAt = request.CreatedAt
     };
 
-    private static GatheringPersonDto MapToPerson(User user) => new()
+    private static GatheringPersonDto MapToPerson(User user, int boardCount) => new()
     {
         Id = user.Id,
         Username = user.Username,
         FullName = user.FullName,
         PhotoUrl = user.PhotoUrl,
-        HasBoard = user.HasBoard,
+        BoardCount = boardCount,
         FideRating = user.FideRating,
         ChessComRating = user.ChessComRating,
         LichessRating = user.LichessRating

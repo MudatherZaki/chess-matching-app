@@ -61,39 +61,9 @@ public class NotificationHub : Hub
         await base.OnDisconnectedAsync(exception);
     }
 
-    // =====================================================
-    // PUBLIC METHODS (can be called from clients)
-    // =====================================================
-
-    public async Task UpdateAvailability(bool isAvailable)
-    {
-        var userIdClaim = Context.User?.FindFirst("sub")?.Value ??
-                         Context.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-
-        if (!Guid.TryParse(userIdClaim, out var userId))
-        {
-            await Clients.Caller.SendAsync("Error", "Unauthorized");
-            return;
-        }
-
-        var payload = new UserAvailabilityChangedPayload
-        {
-            UserId = userId,
-            IsAvailable = isAvailable
-        };
-
-        // Broadcast to all clients
-        await Clients.All.SendAsync("UserAvailabilityChanged", payload);
-
-        _logger.LogInformation("User {UserId} availability updated: {IsAvailable}",
-            userId, isAvailable);
-    }
-
-    // Called by server for general announcements
-    public async Task BroadcastMessage(string message)
-    {
-        await Clients.All.SendAsync("MessageReceived", new { message, sentAt = DateTime.UtcNow });
-    }
+    // Clients only listen. Availability changes go through the REST API, which
+    // checks them before broadcasting; a hub method would let anyone announce
+    // anything for anyone.
 
     // =====================================================
     // HELPER METHODS

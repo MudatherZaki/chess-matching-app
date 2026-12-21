@@ -16,3 +16,12 @@ public enum JoinRequestStatus
     Expired,   // Nobody approved in time
     Withdrawn, // Requester withdrew, or it was cancelled because they joined elsewhere
 }
+
+public enum QuickMatchStatus
+{
+    Pending,
+    Accepted,  // A gathering was created for the two of them
+    Declined,
+    Expired,   // Nobody answered in time
+    Cancelled, // The sender cancelled, or one of them got matched elsewhere
+}

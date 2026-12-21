@@ -366,6 +366,73 @@ namespace ChessApp.Backend.Migrations
                     b.ToTable("linked_accounts", (string)null);
                 });
 
+            modelBuilder.Entity("ChessApp.Backend.Models.QuickMatchRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("created_at")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<decimal>("DistanceKm")
+                        .HasPrecision(8, 2)
+                        .HasColumnType("numeric(8,2)")
+                        .HasColumnName("distance_km");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid?>("GatheringId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("gathering_id");
+
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recipient_id");
+
+                    b.Property<DateTime?>("RespondedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("responded_at");
+
+                    b.Property<int>("SenderBoardCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("sender_board_count");
+
+                    b.Property<Guid>("SenderId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sender_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id")
+                        .HasName("pk_quick_match_requests");
+
+                    b.HasIndex("RecipientId")
+                        .HasDatabaseName("ix_quick_match_requests_recipient_id");
+
+                    b.HasIndex("SenderId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_quick_match_requests_sender_id")
+                        .HasFilter("status = 'pending'");
+
+                    b.ToTable("quick_match_requests", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_quick_match_board_count", "sender_board_count >= 0");
+
+                            t.HasCheckConstraint("ck_quick_match_different_users", "sender_id != recipient_id");
+                        });
+                });
+
             modelBuilder.Entity("ChessApp.Backend.Models.RatingSnapshot", b =>
                 {
                     b.Property<Guid>("Id")
@@ -517,6 +584,21 @@ namespace ChessApp.Backend.Migrations
                     b.Property<DateTime?>("AvailabilityExpiresAt")
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("availability_expires_at");
+
+                    b.Property<string>("BeaconPlaceKind")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("beacon_place_kind");
+
+                    b.Property<string>("BeaconPlaceName")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("beacon_place_name");
+
+                    b.Property<string>("BeaconPlaceRef")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("beacon_place_ref");
 
                     b.Property<string>("Bio")
                         .HasColumnType("text")
@@ -777,6 +859,27 @@ namespace ChessApp.Backend.Migrations
                         .HasConstraintName("fk_linked_accounts_users_user_id");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("ChessApp.Backend.Models.QuickMatchRequest", b =>
+                {
+                    b.HasOne("ChessApp.Backend.Models.User", "Recipient")
+                        .WithMany()
+                        .HasForeignKey("RecipientId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_quick_match_requests_users_recipient_id");
+
+                    b.HasOne("ChessApp.Backend.Models.User", "Sender")
+                        .WithMany()
+                        .HasForeignKey("SenderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_quick_match_requests_users_sender_id");
+
+                    b.Navigation("Recipient");
+
+                    b.Navigation("Sender");
                 });
 
             modelBuilder.Entity("ChessApp.Backend.Models.RatingSnapshot", b =>

@@ -26,6 +26,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<GatheringMember> GatheringMembers { get; set; } = null!;
     public DbSet<JoinRequest> JoinRequests { get; set; } = null!;
     public DbSet<JoinRequestRejection> JoinRequestRejections { get; set; } = null!;
+    public DbSet<QuickMatchRequest> QuickMatchRequests { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -72,6 +73,9 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.ChessComUrl).HasMaxLength(255);
             entity.Property(e => e.LichessUsername).HasMaxLength(100);
             entity.Property(e => e.LichessUrl).HasMaxLength(255);
+            entity.Property(e => e.BeaconPlaceName).HasMaxLength(200);
+            entity.Property(e => e.BeaconPlaceRef).HasMaxLength(50);
+            entity.Property(e => e.BeaconPlaceKind).HasMaxLength(50);
 
             // Device tokens array
             entity.Property(e => e.DeviceTokens)
@@ -238,6 +242,49 @@ public class ApplicationDbContext : DbContext
                 .WithMany(r => r.Rejections)
                 .HasForeignKey(e => e.JoinRequestId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // =====================================================
+        // QUICK MATCHES
+        // =====================================================
+
+        modelBuilder.Entity<QuickMatchRequest>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+
+            entity.HasIndex(e => e.RecipientId);
+
+            // One outgoing quick match at a time
+            entity.HasIndex(e => e.SenderId)
+                .IsUnique()
+                .HasFilter("status = 'pending'");
+
+            entity.Property(e => e.Status)
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => Enum.Parse<QuickMatchStatus>(v, ignoreCase: true))
+                .HasMaxLength(20);
+
+            entity.Property(e => e.DistanceKm).HasPrecision(8, 2);
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(e => e.Sender)
+                .WithMany()
+                .HasForeignKey(e => e.SenderId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Recipient)
+                .WithMany()
+                .HasForeignKey(e => e.RecipientId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_quick_match_different_users", "sender_id != recipient_id");
+                t.HasCheckConstraint("ck_quick_match_board_count", "sender_board_count >= 0");
+            });
         });
 
         // =====================================================

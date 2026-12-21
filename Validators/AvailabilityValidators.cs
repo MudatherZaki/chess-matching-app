@@ -19,8 +19,33 @@ public class SetAvailabilityRequestValidator : AbstractValidator<SetAvailability
             .InclusiveBetween(-180, 180)
             .When(x => x.IsAvailable);
 
+        RuleFor(x => x.PlaceRef)
+            .NotEmpty()
+            .WithMessage("Pick the public place you're at to go live")
+            .MaximumLength(50)
+            .When(x => x.IsAvailable);
+
         RuleFor(x => x.ExpiresInHours)
             .InclusiveBetween(1, 24)
             .WithMessage("Availability must expire between 1 and 24 hours from now");
+    }
+}
+
+public class SendQuickMatchRequestValidator : AbstractValidator<SendQuickMatchRequest>
+{
+    public SendQuickMatchRequestValidator()
+    {
+        RuleFor(x => x.RecipientId).NotEmpty();
+        RuleFor(x => x.BoardCount).InclusiveBetween(0, GatheringRules.MaxBoardsPerPerson);
+        RuleFor(x => x.Latitude).InclusiveBetween(-90, 90);
+        RuleFor(x => x.Longitude).InclusiveBetween(-180, 180);
+    }
+}
+
+public class AcceptQuickMatchRequestValidator : AbstractValidator<AcceptQuickMatchRequest>
+{
+    public AcceptQuickMatchRequestValidator()
+    {
+        RuleFor(x => x.BoardCount).InclusiveBetween(0, GatheringRules.MaxBoardsPerPerson);
     }
 }

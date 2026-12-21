@@ -37,6 +37,14 @@ public interface IGatheringService
 
     Task CancelAsync(Guid gatheringId, Guid userId);
 
+    /// <summary>
+    /// Creates a gathering that starts now with two players already in it (a
+    /// quick match), and drops both players' other plans for that time. Called
+    /// by QuickMatchService, which has already checked blocks and beacons.
+    /// </summary>
+    Task<Gathering> CreateMatchedAsync(
+        User host, int hostBoards, User guest, int guestBoards, string venueName, Point location, TimeSpan duration);
+
     /// <summary>Expires stale join requests and ends gatherings whose time window has passed.</summary>
     Task<int> ExpireStaleAsync();
 }
@@ -97,6 +105,49 @@ public class GatheringService : IGatheringService
         _logger.LogInformation("Gathering {GatheringId} created by {HostId}", gathering.Id, hostId);
 
         return await GetAsync(gathering.Id, hostId);
+    }
+
+    public async Task<Gathering> CreateMatchedAsync(
+        User host, int hostBoards, User guest, int guestBoards, string venueName, Point location, TimeSpan duration)
+    {
+        var now = DateTime.UtcNow;
+        var endsAt = now + duration;
+
+        if (await IsBusyAsync(host.Id, now, endsAt) || await IsBusyAsync(guest.Id, now, endsAt))
+            throw new InvalidOperationException("One of you is already in a gathering at that time");
+
+        var gathering = new Gathering
+        {
+            Id = Guid.NewGuid(),
+            HostId = host.Id,
+            Host = host,
+            VenueName = venueName,
+            Location = location,
+            StartsAt = now,
+            EndsAt = endsAt,
+            Note = "Quick match",
+            Status = GatheringStatus.Gathered,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+        gathering.Members.Add(new GatheringMember { GatheringId = gathering.Id, UserId = host.Id, User = host, JoinedAt = now, BoardCount = hostBoards });
+        gathering.Members.Add(new GatheringMember { GatheringId = gathering.Id, UserId = guest.Id, User = guest, JoinedAt = now, BoardCount = guestBoards });
+        _dbContext.Gatherings.Add(gathering);
+
+        await ReleaseOverlappingPlansAsync(host.Id, gathering, now);
+        await ReleaseOverlappingPlansAsync(guest.Id, gathering, now);
+
+        // They're playing now, so they're no longer up for a game with anyone else
+        var beaconsOff = TurnOffBeacons(new[] { host, guest });
+
+        await _dbContext.SaveChangesAsync();
+
+        _logger.LogInformation("Quick match gathering {GatheringId} created for {HostId} and {GuestId}",
+            gathering.Id, host.Id, guest.Id);
+
+        await _notifier.BeaconsOffAsync(beaconsOff);
+
+        return gathering;
     }
 
     public async Task<GatheringsResponse> GetNearbyAsync(
@@ -322,7 +373,18 @@ public class GatheringService : IGatheringService
         // One gathering at a time: drop the requester's other plans that overlap this one
         await ReleaseOverlappingPlansAsync(requesterId, gathering, now);
 
+        // Once it's under way with people in it, its members aren't looking for a game anymore
+        var beaconsOff = new List<Guid>();
+        if (gathering.StartsAt <= now)
+        {
+            var memberIds = gathering.Members.Select(m => m.UserId).ToList();
+            var members = await _dbContext.Users.Where(u => memberIds.Contains(u.Id)).ToListAsync();
+            beaconsOff = TurnOffBeacons(members);
+        }
+
         await _dbContext.SaveChangesAsync();
+
+        await _notifier.BeaconsOffAsync(beaconsOff);
 
         _logger.LogInformation("Join request {RequestId} approved by {UserId}", requestId, userId);
 
@@ -654,6 +716,18 @@ public class GatheringService : IGatheringService
             });
     }
 
+    private static List<Guid> TurnOffBeacons(IEnumerable<User> users)
+    {
+        var turnedOff = new List<Guid>();
+        foreach (var user in users.Where(u => u.IsAvailable))
+        {
+            UserService.TurnOffBeacon(user);
+            user.UpdatedAt = DateTime.UtcNow;
+            turnedOff.Add(user.Id);
+        }
+        return turnedOff;
+    }
+
     private static Point CreatePoint(double latitude, double longitude)
     {
         var factory = new GeometryFactory(new PrecisionModel(), 4326);
@@ -721,7 +795,7 @@ public class GatheringService : IGatheringService
         CreatedAt = request.CreatedAt
     };
 
-    private static GatheringPersonDto MapToPerson(User user, int boardCount) => new()
+    internal static GatheringPersonDto MapToPerson(User user, int boardCount) => new()
     {
         Id = user.Id,
         Username = user.Username,

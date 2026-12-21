@@ -14,6 +14,13 @@ public interface IGatheringNotifier
     Task JoinRequestResolvedAsync(Guid requesterId, JoinRequestResolvedPayload payload);
 
     Task GatheringUpdatedAsync(IEnumerable<Guid> memberIds, GatheringUpdatedPayload payload);
+
+    /// <summary>Tells everyone these players' beacons went off, so they drop out of beacon lists.</summary>
+    Task BeaconsOffAsync(IEnumerable<Guid> userIds);
+
+    Task QuickMatchReceivedAsync(Guid recipientId, QuickMatchDto request);
+
+    Task QuickMatchResolvedAsync(IEnumerable<Guid> userIds, QuickMatchResolvedPayload payload);
 }
 
 public class HubGatheringNotifier : IGatheringNotifier
@@ -35,6 +42,37 @@ public class HubGatheringNotifier : IGatheringNotifier
 
     public Task GatheringUpdatedAsync(IEnumerable<Guid> memberIds, GatheringUpdatedPayload payload) =>
         SendAsync(memberIds, "GatheringUpdated", payload);
+
+    public async Task BeaconsOffAsync(IEnumerable<Guid> userIds)
+    {
+        foreach (var userId in userIds)
+        {
+            // No location in it: every connected client gets this
+            await SendToAllAsync("UserAvailabilityChanged", new UserAvailabilityChangedPayload
+            {
+                UserId = userId,
+                IsAvailable = false
+            });
+        }
+    }
+
+    public Task QuickMatchReceivedAsync(Guid recipientId, QuickMatchDto request) =>
+        SendAsync(new[] { recipientId }, "QuickMatchReceived", request);
+
+    public Task QuickMatchResolvedAsync(IEnumerable<Guid> userIds, QuickMatchResolvedPayload payload) =>
+        SendAsync(userIds, "QuickMatchResolved", payload);
+
+    private async Task SendToAllAsync(string method, object payload)
+    {
+        try
+        {
+            await _hubContext.Clients.All.SendAsync(method, payload);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send {Method} notification", method);
+        }
+    }
 
     private async Task SendAsync(IEnumerable<Guid> userIds, string method, object payload)
     {

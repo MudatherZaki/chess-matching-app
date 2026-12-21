@@ -13,7 +13,7 @@ public class GatheringServiceTests
 {
     private static readonly GeometryFactory Geometry = new(new PrecisionModel(), 4326);
 
-    private sealed class RecordingNotifier : IGatheringNotifier
+    internal sealed class RecordingNotifier : IGatheringNotifier
     {
         public List<(Guid UserId, string Event)> Sent { get; } = new();
 
@@ -32,6 +32,24 @@ public class GatheringServiceTests
         public Task GatheringUpdatedAsync(IEnumerable<Guid> memberIds, GatheringUpdatedPayload payload)
         {
             Sent.AddRange(memberIds.Select(id => (id, "GatheringUpdated")));
+            return Task.CompletedTask;
+        }
+
+        public Task BeaconsOffAsync(IEnumerable<Guid> userIds)
+        {
+            Sent.AddRange(userIds.Select(id => (id, "BeaconOff")));
+            return Task.CompletedTask;
+        }
+
+        public Task QuickMatchReceivedAsync(Guid recipientId, QuickMatchDto request)
+        {
+            Sent.Add((recipientId, "QuickMatchReceived"));
+            return Task.CompletedTask;
+        }
+
+        public Task QuickMatchResolvedAsync(IEnumerable<Guid> userIds, QuickMatchResolvedPayload payload)
+        {
+            Sent.AddRange(userIds.Select(id => (id, $"QuickMatchResolved:{payload.Status}")));
             return Task.CompletedTask;
         }
     }

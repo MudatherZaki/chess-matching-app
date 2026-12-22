@@ -1,5 +1,6 @@
 using FluentValidation;
 using ChessApp.Backend.DTOs;
+using ChessApp.Backend.Services;
 
 namespace ChessApp.Backend.Validators;
 
@@ -22,6 +23,11 @@ public class SetAvailabilityRequestValidator : AbstractValidator<SetAvailability
         RuleFor(x => x.ExpiresInHours)
             .InclusiveBetween(1, 24)
             .WithMessage("Availability must expire between 1 and 24 hours from now");
+
+        RuleFor(x => x.ExpiresInMinutes)
+            .InclusiveBetween(BeaconRules.MinMinutes, BeaconRules.MaxMinutes)
+            .When(x => x.ExpiresInMinutes.HasValue)
+            .WithMessage($"Your beacon can stay on for {BeaconRules.MinMinutes} minutes up to 24 hours");
     }
 }
 

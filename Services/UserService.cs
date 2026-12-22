@@ -142,7 +142,7 @@ public class UserService : IUserService
             user.IsAvailable = true;
             user.Location = GeometryFactory.CreatePoint(new Coordinate(request.Longitude, request.Latitude));
             user.LastLocationUpdate = DateTime.UtcNow;
-            user.AvailabilityExpiresAt = DateTime.UtcNow.AddHours(request.ExpiresInHours);
+            user.AvailabilityExpiresAt = DateTime.UtcNow.Add(request.BeaconLength);
         }
         else
         {

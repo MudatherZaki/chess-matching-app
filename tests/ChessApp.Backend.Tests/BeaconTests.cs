@@ -1,3 +1,4 @@
+using ChessApp.Backend.Validators;
 using ChessApp.Backend.Data;
 using ChessApp.Backend.DTOs;
 using ChessApp.Backend.Models;
@@ -59,6 +60,36 @@ public class BeaconTests
         Assert.True(stored.IsAvailable);
         Assert.Equal(30.0446, stored.Location!.Y);
         Assert.Equal(31.2358, stored.Location.X);
+    }
+
+    [Fact]
+    public async Task ExpiresInMinutes_SetsACustomBeaconLength()
+    {
+        var me = await AddUserAsync("me");
+        var request = GoLive();
+        request.ExpiresInMinutes = 95;
+
+        var before = DateTime.UtcNow;
+        await _users.SetAvailabilityAsync(me.Id, request);
+
+        var stored = (await _db.Users.FindAsync(me.Id))!;
+        var length = stored.AvailabilityExpiresAt!.Value - before;
+        Assert.InRange(length.TotalMinutes, 94.9, 95.5);
+    }
+
+    [Theory]
+    [InlineData(14, false)]
+    [InlineData(15, true)]
+    [InlineData(1440, true)]
+    [InlineData(1441, false)]
+    public void ExpiresInMinutes_MustBeBetween15MinutesAndADay(int minutes, bool valid)
+    {
+        var request = GoLive();
+        request.ExpiresInMinutes = minutes;
+
+        var result = new SetAvailabilityRequestValidator().Validate(request);
+
+        Assert.Equal(valid, result.IsValid);
     }
 
     [Fact]

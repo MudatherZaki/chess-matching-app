@@ -26,7 +26,7 @@ public interface IUserService
     Task<NearbyUsersResponse> FindNearbyUsersAsync(
         Guid userId, int radiusKm = 10, int limit = 50, double? latitude = null, double? longitude = null);
     
-    Task ExpireOldAvailabilityAsync();
+    Task<List<Guid>> ExpireOldAvailabilityAsync();
 }
 
 public class UserService : IUserService
@@ -240,7 +240,8 @@ public class UserService : IUserService
         return response;
     }
 
-    public async Task ExpireOldAvailabilityAsync()
+    /// <summary>Turns off beacons whose time is up; returns whose.</summary>
+    public async Task<List<Guid>> ExpireOldAvailabilityAsync()
     {
         var expiredUsers = await _dbContext.Users
             .Where(u => u.IsAvailable && u.AvailabilityExpiresAt <= DateTime.UtcNow)
@@ -257,6 +258,8 @@ public class UserService : IUserService
             await _dbContext.SaveChangesAsync();
             _logger.LogInformation("Expired availability for {Count} users", expiredUsers.Count);
         }
+
+        return expiredUsers.Select(u => u.Id).ToList();
     }
 
     private UserProfileResponse MapToProfileResponse(User user)

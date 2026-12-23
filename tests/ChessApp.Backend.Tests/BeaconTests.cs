@@ -93,6 +93,23 @@ public class BeaconTests
     }
 
     [Fact]
+    public async Task ExpiredBeacons_AreTurnedOff_AndReported()
+    {
+        var me = await AddUserAsync("me");
+        var other = await AddUserAsync("other");
+        await _users.SetAvailabilityAsync(me.Id, GoLive());
+        await _users.SetAvailabilityAsync(other.Id, GoLive());
+        (await _db.Users.FindAsync(me.Id))!.AvailabilityExpiresAt = DateTime.UtcNow.AddSeconds(-1);
+        await _db.SaveChangesAsync();
+
+        var off = await _users.ExpireOldAvailabilityAsync();
+
+        Assert.Equal(new[] { me.Id }, off);
+        Assert.False((await _db.Users.FindAsync(me.Id))!.IsAvailable);
+        Assert.True((await _db.Users.FindAsync(other.Id))!.IsAvailable);
+    }
+
+    [Fact]
     public async Task GoingOffline_TurnsTheBeaconOff()
     {
         var me = await AddUserAsync("me");

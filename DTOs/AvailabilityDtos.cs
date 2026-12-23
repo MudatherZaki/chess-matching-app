@@ -6,6 +6,14 @@ public class SetAvailabilityRequest
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public int ExpiresInHours { get; set; } = 4;
+
+    // How long the beacon stays on, in minutes. When set it wins over
+    // ExpiresInHours, so players can pick any length (e.g. 90 min, or
+    // "until 5 PM"). Older app builds send only ExpiresInHours.
+    public int? ExpiresInMinutes { get; set; }
+
+    public TimeSpan BeaconLength =>
+        ExpiresInMinutes is int minutes ? TimeSpan.FromMinutes(minutes) : TimeSpan.FromHours(ExpiresInHours);
 }
 
 public class SetAvailabilityResponse

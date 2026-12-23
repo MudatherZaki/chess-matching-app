@@ -50,7 +50,7 @@ public class GatheringsController : ControllerBase
                 Message = "Invalid coordinates"
             }));
 
-        radiusKm = Math.Clamp(radiusKm, 1, 50);
+        radiusKm = Math.Clamp(radiusKm, 1, SearchRules.MaxRadiusKm);
         limit = Math.Clamp(limit, 1, 100);
 
         return Run("fetch nearby gatherings", async userId =>

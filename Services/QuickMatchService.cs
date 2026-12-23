@@ -31,7 +31,6 @@ public class QuickMatchService : IQuickMatchService
 {
     public static readonly TimeSpan RequestLifetime = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan GatheringLength = TimeSpan.FromHours(2);
-    private const double MaxDistanceKm = 50;
 
     private static readonly GeometryFactory Geometry = new(new PrecisionModel(), 4326);
 
@@ -72,7 +71,7 @@ public class QuickMatchService : IQuickMatchService
 
         var from = Geometry.CreatePoint(new Coordinate(request.Longitude, request.Latitude));
         var distanceKm = GeoDistance.Kilometers(from, recipient.Location!);
-        if (distanceKm > MaxDistanceKm)
+        if (distanceKm > SearchRules.MaxRadiusKm)
             throw new InvalidOperationException("They're too far away for a quick match");
 
         await ExpireLapsedAsync(now);

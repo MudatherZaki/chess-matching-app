@@ -772,4 +772,16 @@ public class GatheringServiceTests
         Assert.Equal(new[] { host.Id }, push.UserIds);
         Assert.NotEqual(later.Id.ToString(), push.Data["gatheringId"]);
     }
+
+    [Fact]
+    public async Task Cancelling_PushesTheOtherMembers()
+    {
+        var (host, guest, gathering) = await GatheringWithGuestAsync();
+        _push.Notices.Clear();
+
+        await _service.CancelAsync(gathering.Id, host.Id);
+
+        var push = _push.Single(PushKind.GatheringCancelled);
+        Assert.Equal(new[] { guest.Id }, push.UserIds);
+    }
 }

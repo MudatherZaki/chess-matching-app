@@ -558,10 +558,23 @@ public class GatheringService : IGatheringService
     }
 
     public Task EndAsync(Guid gatheringId, Guid userId) =>
-        CloseAsync(gatheringId, userId, GatheringStatus.Ended, JoinRequestStatus.Expired);
+        (Task)CloseAsync(gatheringId, userId, GatheringStatus.Ended, JoinRequestStatus.Expired);
 
-    public Task CancelAsync(Guid gatheringId, Guid userId) =>
-        CloseAsync(gatheringId, userId, GatheringStatus.Cancelled, JoinRequestStatus.Withdrawn);
+    public async Task CancelAsync(Guid gatheringId, Guid userId)
+    {
+        var gathering = await CloseAsync(gatheringId, userId, GatheringStatus.Cancelled, JoinRequestStatus.Withdrawn);
+
+        // Anyone planning to turn up needs to know it's off
+        _push.Enqueue(new PushNotice(
+            gathering.Members.Select(m => m.UserId).Where(id => id != userId).ToList(),
+            PushKind.GatheringCancelled,
+            new Dictionary<string, string> { ["venue"] = gathering.VenueName },
+            new Dictionary<string, string>
+            {
+                ["type"] = "gathering_cancelled",
+                ["gatheringId"] = gathering.Id.ToString()
+            }));
+    }
 
     public async Task<int> ExpireStaleAsync()
     {
@@ -772,7 +785,7 @@ public class GatheringService : IGatheringService
     // HELPERS
     // =====================================================
 
-    private async Task CloseAsync(Guid gatheringId, Guid userId, GatheringStatus status, JoinRequestStatus pendingRequestsBecome)
+    private async Task<Gathering> CloseAsync(Guid gatheringId, Guid userId, GatheringStatus status, JoinRequestStatus pendingRequestsBecome)
     {
         var gathering = await LoadGatheringAsync(gatheringId);
 
@@ -801,6 +814,7 @@ public class GatheringService : IGatheringService
         _logger.LogInformation("Gathering {GatheringId} {Status} by host", gatheringId, status);
 
         await NotifyGatheringUpdatedAsync(gathering);
+        return gathering;
     }
 
     private async Task<Gathering> LoadGatheringAsync(Guid gatheringId) =>

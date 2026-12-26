@@ -21,7 +21,9 @@ public enum PushKind
     // The player you asked accepted: you're in a gathering together
     QuickMatchAccepted,
     // A gathering you're in starts soon
-    GatheringStartsSoon
+    GatheringStartsSoon,
+    // The host called off a gathering you're in
+    GatheringCancelled
 }
 
 /// <summary>
@@ -123,7 +125,8 @@ public static class PushTexts
         [PushKind.ChatMessage] = ("{name} · {venue}", "{text}"),
         [PushKind.QuickMatchRequest] = ("{name} wants to play now", "Quick match, {distance} km away. Answer within 2 minutes."),
         [PushKind.QuickMatchAccepted] = ("Quick match accepted", "You're in a gathering with {name}. Open the app to see where to meet."),
-        [PushKind.GatheringStartsSoon] = ("Starting soon", "{venue} starts soon. See you there!")
+        [PushKind.GatheringStartsSoon] = ("Starting soon", "{venue} starts soon. See you there!"),
+        [PushKind.GatheringCancelled] = ("Gathering cancelled", "The host called off {venue}.")
     };
 
     private static readonly Dictionary<PushKind, (string Title, string Body)> Arabic = new()
@@ -134,7 +137,8 @@ public static class PushTexts
         [PushKind.ChatMessage] = ("{name} · {venue}", "{text}"),
         [PushKind.QuickMatchRequest] = ("دعوة للعب الآن من {name}", "مباراة سريعة على بعد {distance} كم. رد خلال دقيقتين."),
         [PushKind.QuickMatchAccepted] = ("تم قبول المباراة السريعة", "أنت الآن في تجمع مع {name}. افتح التطبيق لترى مكان اللقاء."),
-        [PushKind.GatheringStartsSoon] = ("يبدأ قريبًا", "تجمع {venue} يبدأ قريبًا. نراكم هناك!")
+        [PushKind.GatheringStartsSoon] = ("يبدأ قريبًا", "تجمع {venue} يبدأ قريبًا. نراكم هناك!"),
+        [PushKind.GatheringCancelled] = ("تم إلغاء التجمع", "تم إلغاء تجمع {venue}.")
     };
 
     public static IReadOnlyCollection<string> Languages => new[] { "en", "ar" };

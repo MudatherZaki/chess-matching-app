@@ -57,8 +57,6 @@ public class User
     public DateTime? LastLogin { get; set; }
     public bool IsActive { get; set; } = true;
 
-    public List<string> DeviceTokens { get; set; } = new();
-
     // Navigation
     public virtual List<Block> BlockedBy { get; set; } = new();
     public virtual List<Block> Blocking { get; set; } = new();

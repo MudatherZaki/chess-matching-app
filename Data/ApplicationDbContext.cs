@@ -29,6 +29,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<QuickMatchRequest> QuickMatchRequests { get; set; } = null!;
 
     public DbSet<GatheringMessage> GatheringMessages { get; set; } = null!;
+    public DbSet<DeviceToken> DeviceTokens { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -75,12 +76,6 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.ChessComUrl).HasMaxLength(255);
             entity.Property(e => e.LichessUsername).HasMaxLength(100);
             entity.Property(e => e.LichessUrl).HasMaxLength(255);
-
-            // Device tokens array
-            entity.Property(e => e.DeviceTokens)
-                .HasConversion(
-                    v => string.Join(",", v),
-                    v => v.Split(",", StringSplitOptions.RemoveEmptyEntries).ToList());
 
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("NOW()");
@@ -240,6 +235,28 @@ public class ApplicationDbContext : DbContext
             entity.HasOne(e => e.JoinRequest)
                 .WithMany(r => r.Rejections)
                 .HasForeignKey(e => e.JoinRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // =====================================================
+        // PUSH NOTIFICATIONS
+        // =====================================================
+
+        modelBuilder.Entity<DeviceToken>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+
+            // A phone has one token; whoever signed in on it last owns it
+            entity.HasIndex(e => e.Token).IsUnique();
+            entity.HasIndex(e => e.UserId);
+
+            entity.Property(e => e.Token).HasMaxLength(1024).IsRequired();
+            entity.Property(e => e.Platform).HasMaxLength(20).IsRequired();
+            entity.Property(e => e.Language).HasMaxLength(10).IsRequired();
+
+            entity.HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

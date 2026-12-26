@@ -56,20 +56,28 @@ public interface IGatheringService
 
     /// <summary>Expires stale join requests and ends gatherings whose time window has passed.</summary>
     Task<int> ExpireStaleAsync();
+
+    /// <summary>Pushes a heads-up to members of gatherings that start soon. Returns how many.</summary>
+    Task<int> SendStartRemindersAsync();
 }
 
 public class GatheringService : IGatheringService
 {
     public static readonly TimeSpan JoinRequestLifetime = TimeSpan.FromMinutes(15);
 
+    // Gatherings planned ahead get a heads-up push this long before they start
+    public static readonly TimeSpan StartReminderLead = TimeSpan.FromMinutes(30);
+
     private readonly ApplicationDbContext _dbContext;
     private readonly IGatheringNotifier _notifier;
+    private readonly IPushQueue _push;
     private readonly ILogger<GatheringService> _logger;
 
-    public GatheringService(ApplicationDbContext dbContext, IGatheringNotifier notifier, ILogger<GatheringService> logger)
+    public GatheringService(ApplicationDbContext dbContext, IGatheringNotifier notifier, IPushQueue push, ILogger<GatheringService> logger)
     {
         _dbContext = dbContext;
         _notifier = notifier;
+        _push = push;
         _logger = logger;
     }
 
@@ -315,6 +323,21 @@ public class GatheringService : IGatheringService
                 Message = joinRequest.Message
             });
 
+        _push.Enqueue(new PushNotice(
+            gathering.Members.Select(m => m.UserId).ToList(),
+            PushKind.JoinRequest,
+            new Dictionary<string, string>
+            {
+                ["name"] = PushTexts.NameOf(requester),
+                ["venue"] = gathering.VenueName
+            },
+            new Dictionary<string, string>
+            {
+                ["type"] = "join_request",
+                ["gatheringId"] = gatheringId.ToString(),
+                ["requestId"] = joinRequest.Id.ToString()
+            }));
+
         return dto;
     }
 
@@ -411,6 +434,27 @@ public class GatheringService : IGatheringService
             Status = FormatStatus(joinRequest.Status)
         });
         await NotifyGatheringUpdatedAsync(gathering);
+
+        var gatheringData = new Dictionary<string, string>
+        {
+            ["type"] = "join_approved",
+            ["gatheringId"] = gathering.Id.ToString()
+        };
+        _push.Enqueue(new PushNotice(
+            new[] { requesterId },
+            PushKind.JoinApproved,
+            new Dictionary<string, string> { ["venue"] = gathering.VenueName },
+            gatheringData));
+        // The member who approved already knows
+        _push.Enqueue(new PushNotice(
+            gathering.Members.Select(m => m.UserId).Where(id => id != requesterId && id != userId).ToList(),
+            PushKind.MemberJoined,
+            new Dictionary<string, string>
+            {
+                ["name"] = PushTexts.NameOf(joinRequest.Requester),
+                ["venue"] = gathering.VenueName
+            },
+            new Dictionary<string, string>(gatheringData) { ["type"] = "member_joined" }));
 
         return MapToDto(joinRequest);
     }
@@ -554,6 +598,44 @@ public class GatheringService : IGatheringService
         return staleRequests.Count + finished.Count;
     }
 
+    public async Task<int> SendStartRemindersAsync()
+    {
+        var now = DateTime.UtcNow;
+        var soon = now + StartReminderLead;
+
+        // Only gatherings planned well ahead: a quick match or one made a few
+        // minutes before it starts needs no reminder
+        var starting = await _dbContext.Gatherings
+            .Include(g => g.Members)
+            .Where(g =>
+                (g.Status == GatheringStatus.Open || g.Status == GatheringStatus.Gathered) &&
+                g.StartReminderSentAt == null &&
+                g.StartsAt > now &&
+                g.StartsAt <= soon &&
+                g.CreatedAt <= g.StartsAt - StartReminderLead)
+            .ToListAsync();
+        if (starting.Count == 0)
+            return 0;
+
+        foreach (var gathering in starting)
+            gathering.StartReminderSentAt = now;
+        await _dbContext.SaveChangesAsync();
+
+        foreach (var gathering in starting)
+        {
+            _push.Enqueue(new PushNotice(
+                gathering.Members.Select(m => m.UserId).ToList(),
+                PushKind.GatheringStartsSoon,
+                new Dictionary<string, string> { ["venue"] = gathering.VenueName },
+                new Dictionary<string, string>
+                {
+                    ["type"] = "starts_soon",
+                    ["gatheringId"] = gathering.Id.ToString()
+                }));
+        }
+        return starting.Count;
+    }
+
     // =====================================================
     // CHAT
     // =====================================================
@@ -630,6 +712,25 @@ public class GatheringService : IGatheringService
         await _notifier.GatheringMessageReceivedAsync(
             gathering.Members.Select(m => m.UserId),
             new GatheringMessageReceivedPayload { Message = dto });
+
+        _push.Enqueue(new PushNotice(
+            gathering.Members.Select(m => m.UserId).Where(id => id != userId).ToList(),
+            PushKind.ChatMessage,
+            new Dictionary<string, string>
+            {
+                ["name"] = PushTexts.NameOf(sender.User),
+                ["venue"] = gathering.VenueName,
+                ["text"] = PushTexts.Preview(body)
+            },
+            new Dictionary<string, string>
+            {
+                ["type"] = "chat_message",
+                ["gatheringId"] = gatheringId.ToString()
+            })
+        {
+            // One notice per chat, showing the latest message
+            Tag = $"chat-{gatheringId}"
+        });
 
         return dto;
     }

@@ -15,6 +15,7 @@ public class QuickMatchServiceTests
 
     private readonly ApplicationDbContext _db;
     private readonly GatheringServiceTests.RecordingNotifier _notifier = new();
+    private readonly GatheringServiceTests.RecordingPushQueue _push = new();
     private readonly QuickMatchService _service;
 
     public QuickMatchServiceTests()
@@ -23,8 +24,8 @@ public class QuickMatchServiceTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _db = new ApplicationDbContext(options);
-        var gatherings = new GatheringService(_db, _notifier, NullLogger<GatheringService>.Instance);
-        _service = new QuickMatchService(_db, gatherings, _notifier, NullLogger<QuickMatchService>.Instance);
+        var gatherings = new GatheringService(_db, _notifier, _push, NullLogger<GatheringService>.Instance);
+        _service = new QuickMatchService(_db, gatherings, _notifier, _push, NullLogger<QuickMatchService>.Instance);
     }
 
     private async Task<User> AddUserAsync(string username, bool beacon = true)
@@ -201,5 +202,35 @@ public class QuickMatchServiceTests
 
         Assert.Equal(sent.Id, (await _service.GetMineAsync(me.Id)).Outgoing!.Id);
         Assert.Equal(sent.Id, Assert.Single((await _service.GetMineAsync(them.Id)).Incoming).Id);
+    }
+
+    [Fact]
+    public async Task Send_PushesTheRecipient_OnlyForAsLongAsItLasts()
+    {
+        var me = await AddUserAsync("me");
+        var them = await AddUserAsync("them");
+
+        var sent = await _service.SendAsync(me.Id, To(them));
+
+        var push = _push.Single(PushKind.QuickMatchRequest);
+        Assert.Equal(new[] { them.Id }, push.UserIds);
+        Assert.Equal("@me", push.Args["name"]);
+        Assert.Equal(sent.Id.ToString(), push.Data["requestId"]);
+        Assert.Equal(QuickMatchService.RequestLifetime, push.TimeToLive);
+    }
+
+    [Fact]
+    public async Task Accept_PushesTheSender_WithTheNewGathering()
+    {
+        var me = await AddUserAsync("me");
+        var them = await AddUserAsync("them");
+        var sent = await _service.SendAsync(me.Id, To(them));
+
+        var accepted = await _service.AcceptAsync(sent.Id, them.Id, new AcceptQuickMatchRequest());
+
+        var push = _push.Single(PushKind.QuickMatchAccepted);
+        Assert.Equal(new[] { me.Id }, push.UserIds);
+        Assert.Equal("quick_match_accepted", push.Data["type"]);
+        Assert.Equal(accepted.GatheringId.ToString(), push.Data["gatheringId"]);
     }
 }

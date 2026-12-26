@@ -26,6 +26,9 @@ public class Gathering
     public GatheringStatus Status { get; set; } = GatheringStatus.Open;
     public DateTime? EndedAt { get; set; }
 
+    // When members were reminded that it's about to start (push notification)
+    public DateTime? StartReminderSentAt { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

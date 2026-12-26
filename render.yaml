@@ -28,3 +28,7 @@ services:
       #   Email__Provider = Brevo
       #   Email__FromAddress = the address you verified in Brevo
       #   Email__Brevo__ApiKey = an API key from Brevo (SMTP & API > API keys)
+      # Push notifications (Android). Off until this is set to the whole
+      # contents of the Firebase service account key file (Firebase console >
+      # Project settings > Service accounts > Generate new private key):
+      #   Push__Firebase__ServiceAccountJson

@@ -66,8 +66,18 @@ public class GatheringServiceTests
         }
     }
 
+    internal sealed class RecordingPushQueue : IPushQueue
+    {
+        public List<PushNotice> Notices { get; } = new();
+
+        public void Enqueue(PushNotice notice) => Notices.Add(notice);
+
+        public PushNotice Single(PushKind kind) => Assert.Single(Notices, n => n.Kind == kind);
+    }
+
     private readonly ApplicationDbContext _db;
     private readonly RecordingNotifier _notifier = new();
+    private readonly RecordingPushQueue _push = new();
     private readonly GatheringService _service;
 
     public GatheringServiceTests()
@@ -76,7 +86,7 @@ public class GatheringServiceTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         _db = new ApplicationDbContext(options);
-        _service = new GatheringService(_db, _notifier, NullLogger<GatheringService>.Instance);
+        _service = new GatheringService(_db, _notifier, _push, NullLogger<GatheringService>.Instance);
     }
 
     private async Task<User> AddUserAsync(string username)
@@ -679,5 +689,99 @@ public class GatheringServiceTests
 
         await Assert.ThrowsAsync<KeyNotFoundException>(() =>
             _service.UpdateChatReceiptAsync(gathering.Id, outsider.Id, Receipt(read: DateTime.UtcNow)));
+    }
+
+    // =====================================================
+    // PUSH NOTIFICATIONS
+    // =====================================================
+
+    [Fact]
+    public async Task JoinRequest_PushesEveryMember()
+    {
+        var host = await AddUserAsync("host");
+        var newcomer = await AddUserAsync("newcomer");
+        var gathering = await _service.CreateAsync(host.Id, Tonight());
+
+        var request = await _service.RequestToJoinAsync(gathering.Id, newcomer.Id, new JoinGatheringRequest());
+
+        var push = _push.Single(PushKind.JoinRequest);
+        Assert.Equal(new[] { host.Id }, push.UserIds);
+        Assert.Equal("@newcomer", push.Args["name"]);
+        Assert.Equal("Cafe Riche", push.Args["venue"]);
+        Assert.Equal(request.Id.ToString(), push.Data["requestId"]);
+        Assert.Equal(gathering.Id.ToString(), push.Data["gatheringId"]);
+    }
+
+    [Fact]
+    public async Task Approval_PushesTheRequester_AndTheOtherMembers_ButNotTheApprover()
+    {
+        var host = await AddUserAsync("host");
+        var friend = await AddUserAsync("friend");
+        var newcomer = await AddUserAsync("newcomer");
+        var gathering = await _service.CreateAsync(host.Id, Tonight());
+        var first = await _service.RequestToJoinAsync(gathering.Id, friend.Id, new JoinGatheringRequest());
+        await _service.ApproveAsync(first.Id, host.Id);
+        _push.Notices.Clear();
+
+        var request = await _service.RequestToJoinAsync(gathering.Id, newcomer.Id, new JoinGatheringRequest());
+        await _service.ApproveAsync(request.Id, friend.Id);
+
+        Assert.Equal(new[] { newcomer.Id }, _push.Single(PushKind.JoinApproved).UserIds);
+        var joined = _push.Single(PushKind.MemberJoined);
+        Assert.Equal(new[] { host.Id }, joined.UserIds);
+        Assert.Equal("@newcomer", joined.Args["name"]);
+    }
+
+    [Fact]
+    public async Task ChatMessage_PushesEveryoneButTheSender_OneNoticePerChat()
+    {
+        var (host, guest, gathering) = await GatheringWithGuestAsync();
+        _push.Notices.Clear();
+
+        await _service.SendMessageAsync(gathering.Id, guest.Id, Say("On my way!"));
+
+        var push = _push.Single(PushKind.ChatMessage);
+        Assert.Equal(new[] { host.Id }, push.UserIds);
+        Assert.Equal("On my way!", push.Args["text"]);
+        Assert.Equal($"chat-{gathering.Id}", push.Tag);
+    }
+
+    [Fact]
+    public async Task StartReminder_GoesOutOnce_ForGatheringsPlannedAhead()
+    {
+        var host = await AddUserAsync("host");
+        var planned = await _service.CreateAsync(host.Id, Tonight(startHour: 3));
+        var lastMinute = await _service.CreateAsync(host.Id, Tonight(startHour: 5));
+        var later = await _service.CreateAsync(host.Id, Tonight(startHour: 8));
+
+        // Planned hours ago, starting in 20 minutes
+        var p = await _db.Gatherings.FindAsync(planned.Id);
+        p!.CreatedAt = DateTime.UtcNow.AddHours(-3);
+        p.StartsAt = DateTime.UtcNow.AddMinutes(20);
+        // Made ten minutes before it starts
+        var l = await _db.Gatherings.FindAsync(lastMinute.Id);
+        l!.CreatedAt = DateTime.UtcNow.AddMinutes(-5);
+        l.StartsAt = DateTime.UtcNow.AddMinutes(5);
+        await _db.SaveChangesAsync();
+
+        Assert.Equal(1, await _service.SendStartRemindersAsync());
+        Assert.Equal(0, await _service.SendStartRemindersAsync());
+
+        var push = _push.Single(PushKind.GatheringStartsSoon);
+        Assert.Equal(planned.Id.ToString(), push.Data["gatheringId"]);
+        Assert.Equal(new[] { host.Id }, push.UserIds);
+        Assert.NotEqual(later.Id.ToString(), push.Data["gatheringId"]);
+    }
+
+    [Fact]
+    public async Task Cancelling_PushesTheOtherMembers()
+    {
+        var (host, guest, gathering) = await GatheringWithGuestAsync();
+        _push.Notices.Clear();
+
+        await _service.CancelAsync(gathering.Id, host.Id);
+
+        var push = _push.Single(PushKind.GatheringCancelled);
+        Assert.Equal(new[] { guest.Id }, push.UserIds);
     }
 }

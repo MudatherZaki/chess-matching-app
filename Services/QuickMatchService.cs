@@ -37,17 +37,20 @@ public class QuickMatchService : IQuickMatchService
     private readonly ApplicationDbContext _dbContext;
     private readonly IGatheringService _gatherings;
     private readonly IGatheringNotifier _notifier;
+    private readonly IPushQueue _push;
     private readonly ILogger<QuickMatchService> _logger;
 
     public QuickMatchService(
         ApplicationDbContext dbContext,
         IGatheringService gatherings,
         IGatheringNotifier notifier,
+        IPushQueue push,
         ILogger<QuickMatchService> logger)
     {
         _dbContext = dbContext;
         _gatherings = gatherings;
         _notifier = notifier;
+        _push = push;
         _logger = logger;
     }
 
@@ -105,6 +108,25 @@ public class QuickMatchService : IQuickMatchService
 
         var dto = MapToDto(quickMatch);
         await _notifier.QuickMatchReceivedAsync(recipient.Id, dto);
+
+        _push.Enqueue(new PushNotice(
+            new[] { recipient.Id },
+            PushKind.QuickMatchRequest,
+            new Dictionary<string, string>
+            {
+                ["name"] = PushTexts.NameOf(sender),
+                ["distance"] = PushTexts.Distance(quickMatch.DistanceKm)
+            },
+            new Dictionary<string, string>
+            {
+                ["type"] = "quick_match_request",
+                ["requestId"] = quickMatch.Id.ToString()
+            })
+        {
+            // No use arriving after it has expired
+            TimeToLive = RequestLifetime
+        });
+
         return dto;
     }
 
@@ -167,6 +189,17 @@ public class QuickMatchService : IQuickMatchService
             Resolved(quickMatch));
         foreach (var other in others)
             await _notifier.QuickMatchResolvedAsync(new[] { other.SenderId, other.RecipientId }, Resolved(other));
+
+        _push.Enqueue(new PushNotice(
+            new[] { quickMatch.SenderId },
+            PushKind.QuickMatchAccepted,
+            new Dictionary<string, string> { ["name"] = PushTexts.NameOf(recipient) },
+            new Dictionary<string, string>
+            {
+                ["type"] = "quick_match_accepted",
+                ["requestId"] = quickMatch.Id.ToString(),
+                ["gatheringId"] = gathering.Id.ToString()
+            }));
 
         return MapToDto(quickMatch);
     }

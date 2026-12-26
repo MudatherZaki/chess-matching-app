@@ -122,6 +122,25 @@ builder.Services.AddScoped<IGatheringService, GatheringService>();
 builder.Services.AddScoped<IQuickMatchService, QuickMatchService>();
 builder.Services.AddSingleton<IGatheringNotifier, HubGatheringNotifier>();
 
+// Push notifications through Firebase Cloud Messaging. Off until
+// Push:Firebase:ServiceAccountJson holds the Firebase service account key.
+builder.Services.Configure<PushOptions>(builder.Configuration.GetSection("Push"));
+var pushOptions = builder.Configuration.GetSection("Push").Get<PushOptions>() ?? new PushOptions();
+if (!string.IsNullOrWhiteSpace(pushOptions.Firebase.ServiceAccountJson))
+{
+    builder.Services.AddSingleton<IPushSender>(sp => new FcmPushSender(
+        pushOptions.Firebase.ServiceAccountJson,
+        sp.GetRequiredService<ILogger<FcmPushSender>>()));
+}
+else
+{
+    builder.Services.AddSingleton<IPushSender, DisabledPushSender>();
+}
+builder.Services.AddSingleton<PushQueue>();
+builder.Services.AddSingleton<IPushQueue>(sp => sp.GetRequiredService<PushQueue>());
+builder.Services.AddScoped<PushDispatcher>();
+builder.Services.AddHostedService<PushDispatchWorker>();
+
 // Email verification codes. Email:Provider picks how they are delivered:
 // "Log" (default) only writes them to the server log; "Brevo" sends them
 // through Brevo's HTTPS API (Email:Brevo:ApiKey, Email:FromAddress).

@@ -21,6 +21,10 @@ public interface IGatheringNotifier
     Task QuickMatchReceivedAsync(Guid recipientId, QuickMatchDto request);
 
     Task QuickMatchResolvedAsync(IEnumerable<Guid> userIds, QuickMatchResolvedPayload payload);
+
+    Task GatheringMessageReceivedAsync(IEnumerable<Guid> memberIds, GatheringMessageReceivedPayload payload);
+
+    Task GatheringChatReceiptAsync(IEnumerable<Guid> memberIds, GatheringChatReceiptPayload payload);
 }
 
 public class HubGatheringNotifier : IGatheringNotifier
@@ -73,6 +77,12 @@ public class HubGatheringNotifier : IGatheringNotifier
             _logger.LogWarning(ex, "Failed to send {Method} notification", method);
         }
     }
+
+    public Task GatheringMessageReceivedAsync(IEnumerable<Guid> memberIds, GatheringMessageReceivedPayload payload) =>
+        SendAsync(memberIds, "GatheringMessageReceived", payload);
+
+    public Task GatheringChatReceiptAsync(IEnumerable<Guid> memberIds, GatheringChatReceiptPayload payload) =>
+        SendAsync(memberIds, "GatheringChatReceipt", payload);
 
     private async Task SendAsync(IEnumerable<Guid> userIds, string method, object payload)
     {

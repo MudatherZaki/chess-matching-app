@@ -50,3 +50,16 @@ public class QuickMatchResolvedPayload
     // Set when accepted: the gathering both players are now in
     public Guid? GatheringId { get; set; }
 }
+
+public class GatheringChatReceiptPayload
+{
+    public Guid GatheringId { get; set; }
+    public Guid UserId { get; set; }
+    public DateTime? DeliveredUpTo { get; set; }
+    public DateTime? ReadUpTo { get; set; }
+}
+
+public class GatheringMessageReceivedPayload
+{
+    public GatheringMessageDto Message { get; set; } = null!;
+}

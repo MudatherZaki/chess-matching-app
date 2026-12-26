@@ -52,3 +52,14 @@ public static class GatheringRules
     // Generous: a club organiser might bring a bag of sets, but not a hundred
     public const int MaxBoardsPerPerson = 20;
 }
+
+public class SendGatheringMessageRequestValidator : AbstractValidator<SendGatheringMessageRequest>
+{
+    public SendGatheringMessageRequestValidator()
+    {
+        RuleFor(x => x.Body)
+            .NotEmpty().WithMessage("Write a message first")
+            .Must(body => !string.IsNullOrWhiteSpace(body)).WithMessage("Write a message first")
+            .MaximumLength(1000);
+    }
+}

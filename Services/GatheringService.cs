@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using NetTopologySuite.Geometries;
 using ChessApp.Backend.Data;
 using ChessApp.Backend.DTOs;
@@ -54,8 +55,23 @@ public interface IGatheringService
     /// <summary>Moves your delivered/read receipts forward and tells the other members.</summary>
     Task UpdateChatReceiptAsync(Guid gatheringId, Guid userId, UpdateChatReceiptRequest request);
 
-    /// <summary>Expires stale join requests and ends gatherings whose time window has passed.</summary>
+    /// <summary>
+    /// A member's answer to "still playing?". Yes keeps them in; no takes them
+    /// out, and ends the gathering once fewer than two would be left playing.
+    /// </summary>
+    Task AnswerStillPlayingAsync(Guid gatheringId, Guid userId, bool stillPlaying);
+
+    /// <summary>
+    /// Expires stale join requests, ends solo gatherings whose time window has
+    /// passed, and keeps gatherings with players in them open past their planned end.
+    /// </summary>
     Task<int> ExpireStaleAsync();
+
+    /// <summary>
+    /// Asks members of long-running gatherings whether they're still playing,
+    /// and takes out members who didn't answer in time (StillPlayingOptions). Returns how many asked.
+    /// </summary>
+    Task<int> CheckStillPlayingAsync();
 
     /// <summary>Pushes a heads-up to members of gatherings that start soon. Returns how many.</summary>
     Task<int> SendStartRemindersAsync();
@@ -72,12 +88,19 @@ public class GatheringService : IGatheringService
     private readonly IGatheringNotifier _notifier;
     private readonly IPushQueue _push;
     private readonly ILogger<GatheringService> _logger;
+    private readonly StillPlayingOptions _stillPlaying;
 
-    public GatheringService(ApplicationDbContext dbContext, IGatheringNotifier notifier, IPushQueue push, ILogger<GatheringService> logger)
+    public GatheringService(
+        ApplicationDbContext dbContext,
+        IGatheringNotifier notifier,
+        IPushQueue push,
+        ILogger<GatheringService> logger,
+        IOptions<StillPlayingOptions>? stillPlaying = null)
     {
         _dbContext = dbContext;
         _notifier = notifier;
         _push = push;
+        _stillPlaying = stillPlaying?.Value ?? new StillPlayingOptions();
         _logger = logger;
     }
 
@@ -586,14 +609,28 @@ public class GatheringService : IGatheringService
         foreach (var request in staleRequests)
             request.Status = JoinRequestStatus.Expired;
 
-        var finished = await _dbContext.Gatherings
+        var pastPlannedEnd = await _dbContext.Gatherings
+            .Include(g => g.Members)
             .Where(g => (g.Status == GatheringStatus.Open || g.Status == GatheringStatus.Gathered) && g.EndsAt <= now)
             .ToListAsync();
-        foreach (var gathering in finished)
+        var finished = new List<Gathering>();
+        foreach (var gathering in pastPlannedEnd)
         {
+            if (gathering.Status == GatheringStatus.Gathered && gathering.Members.Count >= 2)
+            {
+                // People are (probably) still playing: keep it open until the
+                // next "still playing?" check, which decides when it ends
+                gathering.KeptOpenSince ??= now;
+                gathering.EndsAt = Later(NextStillPlayingCheck(gathering), now + TimeSpan.FromMinutes(5));
+                gathering.UpdatedAt = now;
+                continue;
+            }
+
+            // Nobody joined (or everyone else left): nothing to keep open
             gathering.Status = GatheringStatus.Ended;
             gathering.EndedAt = gathering.EndsAt;
             gathering.UpdatedAt = now;
+            finished.Add(gathering);
         }
 
         await _dbContext.SaveChangesAsync();
@@ -648,6 +685,155 @@ public class GatheringService : IGatheringService
         }
         return starting.Count;
     }
+
+    // =====================================================
+    // STILL PLAYING?
+    // =====================================================
+
+    public async Task<int> CheckStillPlayingAsync()
+    {
+        var now = DateTime.UtcNow;
+        var dueBefore = now - _stillPlaying.CheckEvery;
+
+        // Members who didn't answer the last check count as done once their time to answer is up
+        if (_stillPlaying.RemoveUnansweredAfter is { } grace)
+        {
+            var answerBy = now - grace;
+            var waiting = await _dbContext.Gatherings
+                .Include(g => g.Members)
+                .Where(g => g.Status == GatheringStatus.Gathered &&
+                            g.StillPlayingAskedAt != null && g.StillPlayingAskedAt <= answerBy &&
+                            g.Members.Any(m => (m.StillPlayingAt ?? m.JoinedAt) < g.StillPlayingAskedAt))
+                .ToListAsync();
+            foreach (var gathering in waiting)
+            {
+                var silent = gathering.Members.Where(m => !HasAnsweredLatestCheck(gathering, m)).ToList();
+                await TakeOutOfGatheringAsync(gathering, silent, now);
+            }
+        }
+
+        var due = await _dbContext.Gatherings
+            .Include(g => g.Members)
+            .Where(g => g.Status == GatheringStatus.Gathered &&
+                        (g.StillPlayingAskedAt ?? g.StartsAt) <= dueBefore)
+            .ToListAsync();
+        if (due.Count == 0)
+            return 0;
+
+        foreach (var gathering in due)
+        {
+            gathering.StillPlayingAskedAt = now;
+            gathering.UpdatedAt = now;
+        }
+        await _dbContext.SaveChangesAsync();
+
+        foreach (var gathering in due)
+        {
+            var memberIds = gathering.Members.Select(m => m.UserId).ToList();
+            await _notifier.StillPlayingCheckAsync(memberIds, new StillPlayingCheckPayload
+            {
+                GatheringId = gathering.Id,
+                VenueName = gathering.VenueName,
+                AskedAt = now
+            });
+            _push.Enqueue(new PushNotice(
+                memberIds,
+                PushKind.StillPlayingCheck,
+                new Dictionary<string, string> { ["venue"] = gathering.VenueName },
+                new Dictionary<string, string>
+                {
+                    ["type"] = "still_playing",
+                    ["gatheringId"] = gathering.Id.ToString()
+                }));
+        }
+
+        _logger.LogInformation("Asked {Count} gatherings whether they're still playing", due.Count);
+        return due.Count;
+    }
+
+    public async Task AnswerStillPlayingAsync(Guid gatheringId, Guid userId, bool stillPlaying)
+    {
+        var gathering = await LoadGatheringAsync(gatheringId);
+
+        var member = gathering.Members.FirstOrDefault(m => m.UserId == userId)
+            ?? throw new InvalidOperationException("You're not in this gathering");
+
+        if (!gathering.IsActive)
+            throw new InvalidOperationException("This gathering is already over");
+
+        var now = DateTime.UtcNow;
+        if (stillPlaying)
+        {
+            member.StillPlayingAt = now;
+            gathering.UpdatedAt = now;
+            await _dbContext.SaveChangesAsync();
+            await NotifyGatheringUpdatedAsync(gathering);
+            return;
+        }
+
+        await TakeOutOfGatheringAsync(gathering, new[] { member }, now);
+    }
+
+    /// <summary>
+    /// Takes members who stopped playing out of a gathering. If that would
+    /// leave fewer than two people playing, the gathering ends instead, with
+    /// everyone still in it so they can review each other.
+    /// </summary>
+    private async Task TakeOutOfGatheringAsync(Gathering gathering, IReadOnlyCollection<GatheringMember> done, DateTime now)
+    {
+        if (done.Count == 0)
+            return;
+
+        if (gathering.Members.Count - done.Count < 2)
+        {
+            gathering.Status = GatheringStatus.Ended;
+            gathering.EndedAt = now;
+            gathering.UpdatedAt = now;
+
+            var pending = await _dbContext.JoinRequests
+                .Where(r => r.GatheringId == gathering.Id && r.Status == JoinRequestStatus.Pending)
+                .ToListAsync();
+            foreach (var request in pending)
+            {
+                request.Status = JoinRequestStatus.Expired;
+                request.RespondedAt = now;
+            }
+
+            await _dbContext.SaveChangesAsync();
+            _logger.LogInformation("Gathering {GatheringId} ended: players are done", gathering.Id);
+            await NotifyGatheringUpdatedAsync(gathering);
+            return;
+        }
+
+        var leaving = done.Select(m => m.UserId).ToHashSet();
+        foreach (var member in done)
+            gathering.Members.Remove(member);
+
+        // The host went home: the longest-standing player left takes over
+        if (leaving.Contains(gathering.HostId))
+            gathering.HostId = gathering.Members.OrderBy(m => m.JoinedAt).First().UserId;
+
+        gathering.UpdatedAt = now;
+        await _dbContext.SaveChangesAsync();
+
+        // Those who left still hear that it changed, so their screens drop it
+        await _notifier.GatheringUpdatedAsync(leaving, new GatheringUpdatedPayload
+        {
+            GatheringId = gathering.Id,
+            Status = FormatStatus(gathering.Status),
+            MemberCount = gathering.Members.Count,
+            BoardCount = gathering.BoardCount,
+            ShortOnBoards = Gathering.IsShortOnBoards(gathering.Members.Count, gathering.BoardCount)
+        });
+        await NotifyGatheringUpdatedAsync(gathering);
+    }
+
+    private DateTime NextStillPlayingCheck(Gathering gathering) =>
+        (gathering.StillPlayingAskedAt ?? gathering.StartsAt) + _stillPlaying.CheckEvery;
+
+    private static bool HasAnsweredLatestCheck(Gathering gathering, GatheringMember member) =>
+        gathering.StillPlayingAskedAt == null ||
+        (member.StillPlayingAt ?? member.JoinedAt) >= gathering.StillPlayingAskedAt;
 
     // =====================================================
     // CHAT
@@ -837,10 +1023,11 @@ public class GatheringService : IGatheringService
         return gathering;
     }
 
-    // The worker ends gatherings once their window passes, but it runs
-    // periodically, so check the window too
+    // The worker ends solo gatherings once their window passes, but it runs
+    // periodically, so check the window too. Ones with players in them stay
+    // open past their planned end, so their chat does too.
     private static bool CanChat(Gathering gathering, DateTime now) =>
-        gathering.IsActive && gathering.EndsAt > now;
+        gathering.IsActive && (gathering.EndsAt > now || gathering.Status == GatheringStatus.Gathered);
 
     private async Task<JoinRequest> LoadPendingRequestForMemberAsync(Guid requestId, Guid userId)
     {
@@ -1009,7 +1196,8 @@ public class GatheringService : IGatheringService
     private static GatheringDto MapToDto(
         Gathering gathering, Guid viewerId, Point? viewerLocation, IReadOnlyDictionary<Guid, Guid> myPendingRequests)
     {
-        var isMember = gathering.Members.Any(m => m.UserId == viewerId);
+        var myMember = gathering.Members.FirstOrDefault(m => m.UserId == viewerId);
+        var isMember = myMember != null;
 
         return new GatheringDto
         {
@@ -1039,6 +1227,8 @@ public class GatheringService : IGatheringService
             IsMember = isMember,
             IsHost = gathering.HostId == viewerId,
             MyPendingRequestId = myPendingRequests.TryGetValue(gathering.Id, out var requestId) ? requestId : null,
+            KeptOpen = gathering.KeptOpenSince != null,
+            AskedIfStillPlaying = gathering.IsActive && myMember != null && !HasAnsweredLatestCheck(gathering, myMember),
             CreatedAt = gathering.CreatedAt
         };
     }

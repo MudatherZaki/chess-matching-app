@@ -101,6 +101,19 @@ public class GatheringsController : ControllerBase
         });
 
     /// <summary>
+    /// Members: answer "still playing?". No takes you out of the gathering; once
+    /// fewer than two would be left playing, the gathering ends (and reviews open).
+    /// </summary>
+    [HttpPost("{id}/still-playing")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public Task<IActionResult> StillPlaying(Guid id, [FromBody] StillPlayingRequest request) =>
+        Run("answer still playing", async userId =>
+        {
+            await _gatheringService.AnswerStillPlayingAsync(id, userId, request.StillPlaying);
+            return NoContent();
+        });
+
+    /// <summary>
     /// Host only: end the gathering, which opens reviews
     /// </summary>
     [HttpPost("{id}/end")]

@@ -69,6 +69,11 @@ public class GatheringDto
 
     // The caller's own pending request, if any
     public Guid? MyPendingRequestId { get; set; }
+    // Its planned end passed with people still playing, so it stayed open.
+    // EndsAt is then just the next "still playing?" check, not a real end.
+    public bool KeptOpen { get; set; }
+    // You've been asked "still playing?" and haven't answered yet
+    public bool AskedIfStillPlaying { get; set; }
     // People you've already reviewed for this gathering (only filled in on the detail view)
     public List<Guid> ReviewedByMe { get; set; } = new();
     // When the latest chat message was sent (members only, detail view only)
@@ -144,4 +149,9 @@ public class UpdateChatReceiptRequest
 {
     public DateTime? DeliveredUpTo { get; set; }
     public DateTime? ReadUpTo { get; set; }
+}
+
+public class StillPlayingRequest
+{
+    public bool StillPlaying { get; set; }
 }

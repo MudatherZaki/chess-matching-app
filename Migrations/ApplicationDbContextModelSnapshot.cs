@@ -143,6 +143,10 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("host_id");
 
+                    b.Property<DateTime?>("KeptOpenSince")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("kept_open_since");
+
                     b.Property<Point>("Location")
                         .IsRequired()
                         .HasColumnType("geography (point, 4326)")
@@ -165,6 +169,10 @@ namespace ChessApp.Backend.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
                         .HasColumnName("status");
+
+                    b.Property<DateTime?>("StillPlayingAskedAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("still_playing_asked_at");
 
                     b.Property<DateTime>("UpdatedAt")
                         .ValueGeneratedOnAdd()
@@ -226,6 +234,10 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("timestamp without time zone")
                         .HasColumnName("joined_at")
                         .HasDefaultValueSql("NOW()");
+
+                    b.Property<DateTime?>("StillPlayingAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("still_playing_at");
 
                     b.HasKey("GatheringId", "UserId")
                         .HasName("pk_gathering_members");

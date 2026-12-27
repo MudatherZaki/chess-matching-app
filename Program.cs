@@ -118,6 +118,7 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IBlockService, BlockService>();
 builder.Services.AddScoped<IReviewService, ReviewService>();
+builder.Services.Configure<StillPlayingOptions>(builder.Configuration.GetSection(StillPlayingOptions.Section));
 builder.Services.AddScoped<IGatheringService, GatheringService>();
 builder.Services.AddScoped<IQuickMatchService, QuickMatchService>();
 builder.Services.AddSingleton<IGatheringNotifier, HubGatheringNotifier>();

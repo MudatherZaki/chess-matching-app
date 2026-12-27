@@ -25,6 +25,8 @@ public interface IGatheringNotifier
     Task GatheringMessageReceivedAsync(IEnumerable<Guid> memberIds, GatheringMessageReceivedPayload payload);
 
     Task GatheringChatReceiptAsync(IEnumerable<Guid> memberIds, GatheringChatReceiptPayload payload);
+
+    Task StillPlayingCheckAsync(IEnumerable<Guid> memberIds, StillPlayingCheckPayload payload);
 }
 
 public class HubGatheringNotifier : IGatheringNotifier
@@ -59,6 +61,9 @@ public class HubGatheringNotifier : IGatheringNotifier
             });
         }
     }
+
+    public Task StillPlayingCheckAsync(IEnumerable<Guid> memberIds, StillPlayingCheckPayload payload) =>
+        SendAsync(memberIds, "StillPlayingCheck", payload);
 
     public Task QuickMatchReceivedAsync(Guid recipientId, QuickMatchDto request) =>
         SendAsync(new[] { recipientId }, "QuickMatchReceived", request);

@@ -33,6 +33,14 @@ public class JoinRequestResolvedPayload
     public string Status { get; set; } = null!;
 }
 
+/// <summary>Members are asked whether they're still playing at a long-running gathering.</summary>
+public class StillPlayingCheckPayload
+{
+    public Guid GatheringId { get; set; }
+    public string VenueName { get; set; } = null!;
+    public DateTime AskedAt { get; set; }
+}
+
 public class GatheringUpdatedPayload
 {
     public Guid GatheringId { get; set; }

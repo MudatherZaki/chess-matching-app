@@ -29,6 +29,16 @@ public class Gathering
     // When members were reminded that it's about to start (push notification)
     public DateTime? StartReminderSentAt { get; set; }
 
+    // Gatherings with players in them don't end on their own at EndsAt: they
+    // stay open while people keep playing. Every few hours (StillPlayingOptions)
+    // members are asked whether they're still playing. This is when they were
+    // last asked; the next check is due one interval after it (or after StartsAt).
+    public DateTime? StillPlayingAskedAt { get; set; }
+
+    // Set when the planned end passed with players still in it, so it was kept
+    // open. EndsAt then moves along to the next "still playing?" check.
+    public DateTime? KeptOpenSince { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
@@ -64,6 +74,10 @@ public class GatheringMember
     // their devices, and of the newest one they've seen. Both only move forward.
     public DateTime? ChatDeliveredUpTo { get; set; }
     public DateTime? ChatReadUpTo { get; set; }
+
+    // When they last answered "still playing". If it's before the gathering's
+    // StillPlayingAskedAt, they haven't answered the latest check yet.
+    public DateTime? StillPlayingAt { get; set; }
 }
 
 /// <summary>

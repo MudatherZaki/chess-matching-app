@@ -2,7 +2,8 @@ namespace ChessApp.Backend.Services;
 
 /// <summary>
 /// Expires join requests and quick matches nobody answered in time, ends
-/// gatherings whose time window has passed, and turns off beacons whose time
+/// solo gatherings whose time window has passed (ones with players in them stay
+/// open and get a "still playing?" check every few hours instead), and turns off beacons whose time
 /// is up (telling everyone, so Radars and the owner's app update). Also
 /// reminds members when a gathering they planned is about to start.
 /// </summary>
@@ -27,6 +28,8 @@ public class GatheringMaintenanceWorker : BackgroundService
             try
             {
                 using var scope = _scopeFactory.CreateScope();
+                // Ask "still playing?" before deciding which gatherings stay open
+                await scope.ServiceProvider.GetRequiredService<IGatheringService>().CheckStillPlayingAsync();
                 var changed = await scope.ServiceProvider.GetRequiredService<IGatheringService>().ExpireStaleAsync();
                 changed += await scope.ServiceProvider.GetRequiredService<IQuickMatchService>().ExpireStaleAsync();
                 await scope.ServiceProvider.GetRequiredService<IGatheringService>().SendStartRemindersAsync();

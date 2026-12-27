@@ -59,6 +59,12 @@ public class GatheringServiceTests
             return Task.CompletedTask;
         }
 
+        public Task StillPlayingCheckAsync(IEnumerable<Guid> memberIds, StillPlayingCheckPayload payload)
+        {
+            Sent.AddRange(memberIds.Select(id => (id, "StillPlayingCheck")));
+            return Task.CompletedTask;
+        }
+
         public Task GatheringChatReceiptAsync(IEnumerable<Guid> memberIds, GatheringChatReceiptPayload payload)
         {
             Sent.AddRange(memberIds.Select(id => (id, $"GatheringChatReceipt:{payload.UserId}")));
@@ -533,6 +539,181 @@ public class GatheringServiceTests
 
     private static SendGatheringMessageRequest Say(string body) => new() { Body = body };
 
+    // =====================================================
+    // STILL PLAYING?
+    // =====================================================
+
+    private async Task<Gathering> StartedHoursAgoAsync(GatheringDto gathering, double hours, double plannedHours = 2)
+    {
+        var stored = await _db.Gatherings.Include(g => g.Members).FirstAsync(g => g.Id == gathering.Id);
+        var startedAt = DateTime.UtcNow.AddHours(-hours);
+        stored.StartsAt = startedAt;
+        stored.EndsAt = startedAt.AddHours(plannedHours);
+        foreach (var member in stored.Members)
+            member.JoinedAt = startedAt;
+        await _db.SaveChangesAsync();
+        return stored;
+    }
+
+    private async Task<(User Host, User Second, User Third, GatheringDto Gathering)> GatheringOfThreeAsync()
+    {
+        var (host, second, gathering) = await GatheringWithGuestAsync();
+        var third = await AddUserAsync("third");
+        var request = await _service.RequestToJoinAsync(gathering.Id, third.Id, new JoinGatheringRequest());
+        await _service.ApproveAsync(request.Id, host.Id);
+        return (host, second, third, gathering);
+    }
+
+    [Fact]
+    public async Task PastItsPlannedEnd_WithPlayersIn_StaysOpenUntilTheCheck()
+    {
+        var (host, _, gathering) = await GatheringWithGuestAsync();
+        var stored = await StartedHoursAgoAsync(gathering, hours: 3);
+
+        await _service.ExpireStaleAsync();
+
+        Assert.Equal(GatheringStatus.Gathered, stored.Status);
+        Assert.NotNull(stored.KeptOpenSince);
+        Assert.Equal(stored.StartsAt.AddHours(6), stored.EndsAt);
+        Assert.True((await _service.GetAsync(gathering.Id, host.Id)).KeptOpen);
+    }
+
+    [Fact]
+    public async Task AfterSixHours_EveryMemberIsAskedOnce()
+    {
+        var (host, guest, gathering) = await GatheringWithGuestAsync();
+        await StartedHoursAgoAsync(gathering, hours: 5.9);
+        Assert.Equal(0, await _service.CheckStillPlayingAsync());
+
+        await StartedHoursAgoAsync(gathering, hours: 6.1);
+        Assert.Equal(1, await _service.CheckStillPlayingAsync());
+        Assert.Equal(0, await _service.CheckStillPlayingAsync());
+
+        var push = _push.Single(PushKind.StillPlayingCheck);
+        Assert.Equal(new[] { host.Id, guest.Id }.OrderBy(x => x), push.UserIds.OrderBy(x => x));
+        Assert.Contains((guest.Id, "StillPlayingCheck"), _notifier.Sent);
+        Assert.True((await _service.GetAsync(gathering.Id, guest.Id)).AskedIfStillPlaying);
+    }
+
+    [Fact]
+    public async Task SayingStillPlaying_ClearsTheQuestion_AndKeepsThemIn()
+    {
+        var (_, guest, gathering) = await GatheringWithGuestAsync();
+        await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await _service.CheckStillPlayingAsync();
+
+        await _service.AnswerStillPlayingAsync(gathering.Id, guest.Id, stillPlaying: true);
+
+        var dto = await _service.GetAsync(gathering.Id, guest.Id);
+        Assert.False(dto.AskedIfStillPlaying);
+        Assert.Equal("gathered", dto.Status);
+        Assert.Equal(2, dto.MemberCount);
+    }
+
+    [Fact]
+    public async Task SayingDone_TakesThemOut_AndTheHostRoleMovesOn()
+    {
+        var (host, second, third, gathering) = await GatheringOfThreeAsync();
+        await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await _service.CheckStillPlayingAsync();
+
+        await _service.AnswerStillPlayingAsync(gathering.Id, host.Id, stillPlaying: false);
+
+        var dto = await _service.GetAsync(gathering.Id, second.Id);
+        Assert.Equal("gathered", dto.Status);
+        Assert.DoesNotContain(dto.Members, m => m.Id == host.Id);
+        Assert.Equal(2, dto.MemberCount);
+        Assert.Equal(second.Id, dto.Host.Id);
+        Assert.Contains((host.Id, "GatheringUpdated"), _notifier.Sent);
+    }
+
+    [Fact]
+    public async Task WhenFewerThanTwoWouldBeLeftPlaying_TheGatheringEnds_WithEveryoneStillInIt()
+    {
+        var (host, guest, gathering) = await GatheringWithGuestAsync();
+        await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await _service.CheckStillPlayingAsync();
+
+        await _service.AnswerStillPlayingAsync(gathering.Id, guest.Id, stillPlaying: false);
+
+        var dto = await _service.GetAsync(gathering.Id, host.Id);
+        Assert.Equal("ended", dto.Status);
+        Assert.Equal(2, dto.MemberCount);
+        Assert.False(dto.AskedIfStillPlaying);
+    }
+
+    [Fact]
+    public async Task NoAnswer_ClosesTheGathering_AfterTwoHours()
+    {
+        var (_, _, gathering) = await GatheringWithGuestAsync();
+        var stored = await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await _service.CheckStillPlayingAsync();
+
+        stored.StillPlayingAskedAt = DateTime.UtcNow.AddHours(-1.9);
+        await _db.SaveChangesAsync();
+        await _service.CheckStillPlayingAsync();
+        Assert.Equal(GatheringStatus.Gathered, stored.Status);
+
+        stored.StillPlayingAskedAt = DateTime.UtcNow.AddHours(-2.1);
+        await _db.SaveChangesAsync();
+        await _service.CheckStillPlayingAsync();
+        Assert.Equal(GatheringStatus.Ended, stored.Status);
+        Assert.Equal(2, stored.Members.Count);
+    }
+
+    [Fact]
+    public async Task NoAnswer_KeepsThemIn_WhenTurnedOff()
+    {
+        var service = new GatheringService(_db, _notifier, _push, NullLogger<GatheringService>.Instance,
+            Microsoft.Extensions.Options.Options.Create(new StillPlayingOptions { RemoveUnansweredAfter = null }));
+        var (_, _, gathering) = await GatheringWithGuestAsync();
+        var stored = await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await service.CheckStillPlayingAsync();
+        stored.StillPlayingAskedAt = DateTime.UtcNow.AddHours(-5);
+        await _db.SaveChangesAsync();
+
+        await service.CheckStillPlayingAsync();
+
+        Assert.Equal(GatheringStatus.Gathered, stored.Status);
+        Assert.Equal(2, stored.Members.Count);
+    }
+
+    [Fact]
+    public async Task NoAnswer_TakesOnlyTheSilentOnesOut_WhenOthersPlayOn()
+    {
+        var service = _service;
+        var (host, second, third, gathering) = await GatheringOfThreeAsync();
+        var stored = await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await service.CheckStillPlayingAsync();
+        await service.AnswerStillPlayingAsync(gathering.Id, host.Id, stillPlaying: true);
+        await service.AnswerStillPlayingAsync(gathering.Id, second.Id, stillPlaying: true);
+        stored.StillPlayingAskedAt = DateTime.UtcNow.AddHours(-2);
+        foreach (var member in stored.Members)
+            member.StillPlayingAt = member.StillPlayingAt?.AddHours(-1);
+        await _db.SaveChangesAsync();
+
+        await service.CheckStillPlayingAsync();
+
+        Assert.Equal(GatheringStatus.Gathered, stored.Status);
+        Assert.DoesNotContain(stored.Members, m => m.UserId == third.Id);
+        Assert.Equal(2, stored.Members.Count);
+    }
+
+    [Fact]
+    public async Task SomeoneWhoJoinsAfterTheCheck_IsNotAsked()
+    {
+        var (host, _, gathering) = await GatheringWithGuestAsync();
+        await StartedHoursAgoAsync(gathering, hours: 6.1);
+        await _service.CheckStillPlayingAsync();
+        await _service.ExpireStaleAsync();
+
+        var late = await AddUserAsync("late");
+        var request = await _service.RequestToJoinAsync(gathering.Id, late.Id, new JoinGatheringRequest());
+        await _service.ApproveAsync(request.Id, host.Id);
+
+        Assert.False((await _service.GetAsync(gathering.Id, late.Id)).AskedIfStillPlaying);
+    }
+
     [Fact]
     public async Task Members_CanChat_AndEveryMemberIsNotified()
     {
@@ -592,7 +773,7 @@ public class GatheringServiceTests
     }
 
     [Fact]
-    public async Task PastItsWindow_ChatIsClosed_BeforeTheWorkerEndsIt()
+    public async Task PastItsPlannedEnd_ChatStaysOpen_WhilePlayersAreIn()
     {
         var (_, guest, gathering) = await GatheringWithGuestAsync();
         var stored = await _db.Gatherings.FindAsync(gathering.Id);
@@ -600,8 +781,8 @@ public class GatheringServiceTests
         stored.EndsAt = DateTime.UtcNow.AddMinutes(-1);
         await _db.SaveChangesAsync();
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            _service.SendMessageAsync(gathering.Id, guest.Id, Say("Still here?")));
+        var message = await _service.SendMessageAsync(gathering.Id, guest.Id, Say("Still here?"));
+        Assert.Equal("Still here?", message.Body);
     }
 
     [Fact]

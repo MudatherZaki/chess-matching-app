@@ -57,6 +57,9 @@ public class User
     public DateTime? LastLogin { get; set; }
     public bool IsActive { get; set; } = true;
 
+    // Given by an admin: may add friendly tournaments by hand
+    public bool CanAddTournaments { get; set; }
+
     // Navigation
     public virtual List<Block> BlockedBy { get; set; } = new();
     public virtual List<Block> Blocking { get; set; } = new();

@@ -191,6 +191,31 @@ builder.Services.AddScoped<IChessComIntegrationService, ChessComIntegrationServi
 builder.Services.AddHostedService<LinkedAccountSyncWorker>();
 builder.Services.AddHostedService<GatheringMaintenanceWorker>();
 
+// Tournaments: FIDE-rated ones imported daily from ratings.fide.com (cities
+// placed on the map with OpenStreetMap's Nominatim), friendly ones added by
+// people an admin allowed to. Admins are listed in Admin:Emails.
+builder.Services.Configure<AdminOptions>(builder.Configuration.GetSection(AdminOptions.Section));
+builder.Services.AddSingleton<IAdminAccess, AdminAccess>();
+builder.Services.AddScoped<ITournamentService, TournamentService>();
+builder.Services.Configure<FideOptions>(builder.Configuration.GetSection(FideOptions.Section));
+builder.Services.Configure<GeocodingOptions>(builder.Configuration.GetSection(GeocodingOptions.Section));
+builder.Services.AddHttpClient<IFideClient, FideClient>((sp, client) =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<FideOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl);
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
+});
+builder.Services.AddHttpClient<IGeocoder, NominatimGeocoder>((sp, client) =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GeocodingOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl);
+    client.Timeout = TimeSpan.FromSeconds(15);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
+});
+builder.Services.AddScoped<IFideImportService, FideImportService>();
+builder.Services.AddHostedService<TournamentImportWorker>();
+
 // Photo storage: local disk (free, no signup needed) or an S3-compatible
 // provider (Cloudflare R2, Backblaze B2, AWS S3, ...) - see Storage:S3 in
 // appsettings.json. Storage:Provider picks one; by default Development uses

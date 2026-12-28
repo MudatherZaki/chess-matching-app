@@ -63,6 +63,9 @@ public class SaveTournamentRequest
     public string? Description { get; set; }
     public string? Url { get; set; }
     public string? Contact { get; set; }
+    // A FIDE-rated tournament added by hand from its FIDE page: the event code
+    // from ratings.fide.com (tournament_information.phtml?event=CODE). Only read when adding.
+    public string? FideEventId { get; set; }
 }
 
 public class OrganizerDto

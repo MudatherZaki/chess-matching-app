@@ -100,14 +100,26 @@ public class TournamentService : ITournamentService
             throw new UnauthorizedAccessException("You don't have permission to add tournaments");
 
         var now = DateTime.UtcNow;
+        var fideCode = string.IsNullOrWhiteSpace(request.FideEventId) ? null : request.FideEventId.Trim();
+        if (fideCode != null &&
+            await _db.Tournaments.AnyAsync(t => t.Source == TournamentSource.Fide && t.ExternalId == fideCode))
+            throw new InvalidOperationException("This FIDE tournament is already listed");
+
         var tournament = new Tournament
         {
             Id = Guid.NewGuid(),
-            Source = TournamentSource.Friendly,
+            Source = fideCode == null ? TournamentSource.Friendly : TournamentSource.Fide,
+            ExternalId = fideCode,
             CreatedById = userId,
             CreatedAt = now,
         };
         Apply(tournament, request, now);
+        if (fideCode != null)
+        {
+            tournament.Url ??= FideImportService.EventUrl(fideCode);
+            // The person placed the pin, so the daily import (if it runs again) keeps it
+            tournament.VenueSetManually = true;
+        }
 
         _db.Tournaments.Add(tournament);
         await _db.SaveChangesAsync();
@@ -229,11 +241,11 @@ public class TournamentService : ITournamentService
         return tournament;
     }
 
-    // FIDE tournaments come from FIDE and are refreshed daily, so nobody edits them.
-    // A friendly one can be changed by whoever added it (while they still may
-    // add tournaments) or by an admin.
+    // Imported FIDE tournaments come from FIDE, so nobody edits them. One added
+    // by hand (friendly, or FIDE from its link) can be changed by whoever added
+    // it (while they still may add tournaments) or by an admin.
     private static bool CanEdit(Tournament t, Viewer viewer) =>
-        t.Source == TournamentSource.Friendly &&
+        (t.Source == TournamentSource.Friendly || t.CreatedById != null) &&
         (viewer.IsAdmin || (t.CreatedById == viewer.User.Id && viewer.User.CanAddTournaments));
 
     private static bool CanSetVenue(Tournament t, Viewer viewer) =>

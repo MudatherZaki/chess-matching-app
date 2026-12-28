@@ -30,6 +30,9 @@ public class ApplicationDbContext : DbContext
 
     public DbSet<GatheringMessage> GatheringMessages { get; set; } = null!;
     public DbSet<DeviceToken> DeviceTokens { get; set; } = null!;
+    public DbSet<Tournament> Tournaments { get; set; } = null!;
+    public DbSet<GeocodedPlace> GeocodedPlaces { get; set; } = null!;
+    public DbSet<ImportState> ImportStates { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -444,6 +447,68 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.CreatedAt)
                 .HasDefaultValueSql("NOW()");
         });
+
+        // =====================================================
+        // TOURNAMENTS
+        // =====================================================
+
+        modelBuilder.Entity<Tournament>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+
+            entity.HasIndex(e => new { e.Source, e.ExternalId })
+                .IsUnique()
+                .HasFilter("external_id IS NOT NULL");
+            entity.HasIndex(e => e.StartsAt);
+            entity.HasIndex(e => e.Location)
+                .HasMethod("GIST");
+
+            entity.Property(e => e.Source)
+                .HasConversion(
+                    v => v.ToString().ToLowerInvariant(),
+                    v => Enum.Parse<TournamentSource>(v, ignoreCase: true))
+                .HasMaxLength(20);
+
+            entity.Property(e => e.ExternalId).HasMaxLength(50);
+            entity.Property(e => e.Name).HasMaxLength(300).IsRequired();
+            entity.Property(e => e.City).HasMaxLength(200);
+            entity.Property(e => e.CountryCode).HasMaxLength(10);
+            entity.Property(e => e.CountryName).HasMaxLength(100);
+            entity.Property(e => e.VenueName).HasMaxLength(200);
+            entity.Property(e => e.Address).HasMaxLength(500);
+            entity.Property(e => e.TimeControl).HasMaxLength(300);
+            entity.Property(e => e.Description).HasColumnType("text");
+            entity.Property(e => e.Url).HasMaxLength(500);
+            entity.Property(e => e.Contact).HasMaxLength(200);
+            entity.Property(e => e.Website).HasMaxLength(500);
+            entity.Property(e => e.CalendarId).HasMaxLength(50);
+            entity.HasIndex(e => e.CalendarId);
+            entity.Property(e => e.Location)
+                .HasColumnType("geography (point, 4326)");
+
+            entity.Property(e => e.CreatedAt)
+                .HasDefaultValueSql("NOW()");
+            entity.Property(e => e.UpdatedAt)
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasOne(e => e.CreatedBy)
+                .WithMany()
+                .HasForeignKey(e => e.CreatedById)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<ImportState>(entity =>
+        {
+            entity.HasKey(e => e.Key);
+            entity.Property(e => e.Key).HasMaxLength(50);
+        });
+
+        modelBuilder.Entity<GeocodedPlace>(entity =>
+        {
+            entity.HasKey(e => e.Key);
+            entity.Property(e => e.Key).HasMaxLength(300);
+        });
+
     }
 
     // Override SaveChanges to update UpdatedAt
@@ -472,5 +537,6 @@ public class ApplicationDbContext : DbContext
                 ((dynamic)entry.Entity).UpdatedAt = DateTime.UtcNow;
             }
         }
+
     }
 }

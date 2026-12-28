@@ -56,11 +56,11 @@ public class NominatimGeocoder : IGeocoder
 
     public Task<(double Latitude, double Longitude)?> FindCityAsync(
         string city, string? countryName, CancellationToken ct = default) =>
-        FindAsync(city, countryName, ct);
+        FindAsync(CityNames.ForGeocoding(city), countryName, ct);
 
     public Task<(double Latitude, double Longitude)?> FindPlaceAsync(
         string place, string? city, string? countryName, CancellationToken ct = default) =>
-        FindAsync(city == null ? place : $"{place}, {city}", countryName, ct);
+        FindAsync(city == null ? place : $"{place}, {CityNames.ForGeocoding(city)}", countryName, ct);
 
     private async Task<(double Latitude, double Longitude)?> FindAsync(
         string city, string? countryName, CancellationToken ct)
@@ -115,5 +115,48 @@ public class NominatimGeocoder : IGeocoder
                double.TryParse(lon.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var lo)
             ? (la, lo)
             : null;
+    }
+}
+
+/// <summary>
+/// FIDE lists cities the way organizers type them ("Alex", "Elmahala"), which
+/// a map search can't always place. Known short forms are swapped for the
+/// full name before the lookup.
+/// </summary>
+public static class CityNames
+{
+    private static readonly Dictionary<string, string> Aliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["alex"] = "Alexandria",
+        ["alexandria"] = "Alexandria",
+        ["el iskandaria"] = "Alexandria",
+        ["elmahala"] = "El Mahalla El Kubra",
+        ["el mahala"] = "El Mahalla El Kubra",
+        ["elmahalla"] = "El Mahalla El Kubra",
+        ["el mahalla"] = "El Mahalla El Kubra",
+        ["mahalla"] = "El Mahalla El Kubra",
+        ["mahala"] = "El Mahalla El Kubra",
+        ["el mahalla el kubra"] = "El Mahalla El Kubra",
+        ["elmansoura"] = "Mansoura",
+        ["el mansoura"] = "Mansoura",
+        ["mansura"] = "Mansoura",
+        ["6 october"] = "6th of October City",
+        ["6th october"] = "6th of October City",
+        ["6th of october"] = "6th of October City",
+        ["october"] = "6th of October City",
+        ["sharm"] = "Sharm El Sheikh",
+        ["sharm elsheikh"] = "Sharm El Sheikh",
+        ["portsaid"] = "Port Said",
+        ["elzagazig"] = "Zagazig",
+        ["el zagazig"] = "Zagazig",
+        ["ismailiya"] = "Ismailia",
+        ["el ismailia"] = "Ismailia",
+        ["new cairo"] = "New Cairo",
+    };
+
+    public static string ForGeocoding(string city)
+    {
+        var trimmed = System.Text.RegularExpressions.Regex.Replace(city.Trim(), @"[\s\-_.]+", " ");
+        return Aliases.TryGetValue(trimmed, out var full) ? full : trimmed;
     }
 }

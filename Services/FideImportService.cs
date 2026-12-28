@@ -15,6 +15,9 @@ public interface IFideImportService
     /// Returns how many tournaments were added or updated.
     /// </summary>
     Task<int> ImportAsync(CancellationToken ct = default);
+
+    /// <summary>True when part of the last import couldn't reach FIDE, so it should be tried again soon.</summary>
+    bool LastRunFailed { get; }
 }
 
 public class FideImportService : IFideImportService
@@ -47,18 +50,15 @@ public class FideImportService : IFideImportService
         _logger = logger;
     }
 
+    public bool LastRunFailed { get; private set; }
+
     public static string EventUrl(string code) =>
         $"https://ratings.fide.com/tournament_information.phtml?event={Uri.EscapeDataString(code)}";
 
     public async Task<int> ImportAsync(CancellationToken ct = default)
     {
-        var countries = await _fide.GetCountriesAsync(ct);
-        if (_options.Countries.Count > 0 &&
-            !_options.Countries.Any(c => string.Equals(c.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)))
-        {
-            var wanted = new HashSet<string>(_options.Countries.Select(c => c.Trim().ToUpperInvariant()));
-            countries = countries.Where(c => wanted.Contains(c.Code)).ToList();
-        }
+        var countries = await GetCountriesAsync(ct);
+        _logger.LogInformation("FIDE import: checking {Count} federations", countries.Count);
 
         var now = DateTime.UtcNow;
         var freshSince = now.AddHours(-_options.ImportIntervalHours);
@@ -71,6 +71,7 @@ public class FideImportService : IFideImportService
             .ToDictionaryAsync(x => x.Country, x => x.LastSeen, ct);
 
         var changed = 0;
+        var failed = false;
         foreach (var country in countries.OrderBy(c => lastSeen.GetValueOrDefault(c.Code) ?? DateTime.MinValue))
         {
             if (lastSeen.GetValueOrDefault(country.Code) > freshSince)
@@ -80,8 +81,10 @@ public class FideImportService : IFideImportService
             {
                 changed += await ImportCountryAsync(country, ct);
             }
-            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException)
+            catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException
+                or TaskCanceledException && !ct.IsCancellationRequested)
             {
+                failed = true;
                 _logger.LogWarning(ex, "FIDE import for {Country} failed", country.Code);
             }
         }
@@ -90,13 +93,66 @@ public class FideImportService : IFideImportService
         {
             changed += await ImportCalendarAsync(countries, ct);
         }
-        catch (Exception ex) when (ex is HttpRequestException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
         {
+            failed = true;
             _logger.LogWarning(ex, "FIDE calendar import failed");
         }
 
         await RemoveEndedAsync(now, ct);
+        LastRunFailed = failed;
         return changed;
+    }
+
+    // Names for federations when FIDE's country list can't be read
+    private static readonly Dictionary<string, string> KnownCountries = new()
+    {
+        ["EGY"] = "Egypt",
+        ["SAU"] = "Saudi Arabia",
+        ["UAE"] = "United Arab Emirates",
+        ["JOR"] = "Jordan",
+        ["LBA"] = "Libya",
+        ["SUD"] = "Sudan",
+        ["TUN"] = "Tunisia",
+        ["ALG"] = "Algeria",
+        ["MAR"] = "Morocco",
+        ["QAT"] = "Qatar",
+        ["KUW"] = "Kuwait",
+        ["BRN"] = "Bahrain",
+        ["OMA"] = "Oman",
+        ["LBN"] = "Lebanon",
+        ["IRQ"] = "Iraq",
+        ["SYR"] = "Syria",
+        ["PLE"] = "Palestine",
+        ["YEM"] = "Yemen",
+    };
+
+    private async Task<IReadOnlyList<FideCountry>> GetCountriesAsync(CancellationToken ct)
+    {
+        var all = _options.Countries.Count == 0 ||
+            _options.Countries.Any(c => string.Equals(c.Trim(), "ALL", StringComparison.OrdinalIgnoreCase));
+        if (all)
+            return await _fide.GetCountriesAsync(ct);
+
+        // A fixed list doesn't need FIDE's country page, except for names it doesn't know
+        var wanted = _options.Countries.Select(c => c.Trim().ToUpperInvariant()).Distinct().ToList();
+        IReadOnlyList<FideCountry> listed = Array.Empty<FideCountry>();
+        if (wanted.Any(c => !KnownCountries.ContainsKey(c)))
+        {
+            try
+            {
+                listed = await _fide.GetCountriesAsync(ct);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex, "FIDE country list could not be read; using codes only");
+            }
+        }
+
+        return wanted
+            .Select(code => listed.FirstOrDefault(c => c.Code == code)
+                ?? new FideCountry(code, KnownCountries.GetValueOrDefault(code, code)))
+            .ToList();
     }
 
     private async Task<int> ImportCountryAsync(FideCountry country, CancellationToken ct)
@@ -113,6 +169,8 @@ public class FideImportService : IFideImportService
             .GroupBy(r => r.Code)
             .Select(g => g.First())
             .ToList();
+        _logger.LogInformation("FIDE import {Country}: {Rows} listed, {Upcoming} not finished",
+            country.Code, rows.Count, upcoming.Count);
 
         var codes = upcoming.Select(r => r.Code).ToList();
         var existing = await _db.Tournaments
@@ -359,6 +417,9 @@ public class TournamentImportWorker : BackgroundService
     // Checks hourly; each federation is only refreshed once per import interval
     private static readonly TimeSpan TickInterval = TimeSpan.FromHours(1);
 
+    // After FIDE didn't answer, try again sooner than the hourly check
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(10);
+
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly FideOptions _options;
     private readonly ILogger<TournamentImportWorker> _logger;
@@ -382,26 +443,29 @@ public class TournamentImportWorker : BackgroundService
         try { await Task.Delay(TimeSpan.FromMinutes(1), stoppingToken); }
         catch (OperationCanceledException) { return; }
 
-        using var timer = new PeriodicTimer(TickInterval);
-        do
+        while (!stoppingToken.IsCancellationRequested)
         {
+            var retrySoon = true;
             try
             {
                 using var scope = _scopeFactory.CreateScope();
-                var changed = await scope.ServiceProvider.GetRequiredService<IFideImportService>()
-                    .ImportAsync(stoppingToken);
-                if (changed > 0)
-                    _logger.LogInformation("FIDE import refreshed {Count} tournaments", changed);
+                var importer = scope.ServiceProvider.GetRequiredService<IFideImportService>();
+                var changed = await importer.ImportAsync(stoppingToken);
+                retrySoon = importer.LastRunFailed;
+                _logger.LogInformation("FIDE import done: {Count} tournaments added or updated", changed);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
-                // Shutting down
+                return;
             }
             catch (Exception ex)
             {
+                // Includes request timeouts, which are cancellations that aren't a shutdown
                 _logger.LogWarning(ex, "FIDE tournament import failed");
             }
+
+            try { await Task.Delay(retrySoon ? RetryInterval : TickInterval, stoppingToken); }
+            catch (OperationCanceledException) { return; }
         }
-        while (!stoppingToken.IsCancellationRequested && await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

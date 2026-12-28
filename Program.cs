@@ -206,6 +206,13 @@ builder.Services.AddHttpClient<IFideClient, FideClient>((sp, client) =>
     client.Timeout = TimeSpan.FromSeconds(30);
     client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
 });
+builder.Services.AddHttpClient<IFideCalendarClient, FideCalendarClient>((sp, client) =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<FideOptions>>().Value;
+    client.BaseAddress = new Uri(FideCalendarClient.BaseUrl);
+    client.Timeout = TimeSpan.FromSeconds(30);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd(options.UserAgent);
+});
 builder.Services.AddHttpClient<IGeocoder, NominatimGeocoder>((sp, client) =>
 {
     var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<GeocodingOptions>>().Value;

@@ -23,6 +23,9 @@ public interface IGeocoder
 {
     /// <summary>Coordinates of a city, or null if it can't be found.</summary>
     Task<(double Latitude, double Longitude)?> FindCityAsync(string city, string? countryName, CancellationToken ct = default);
+
+    /// <summary>Coordinates of a venue or street address in a city, or null if it can't be found.</summary>
+    Task<(double Latitude, double Longitude)?> FindPlaceAsync(string place, string? city, string? countryName, CancellationToken ct = default);
 }
 
 /// <summary>
@@ -51,8 +54,16 @@ public class NominatimGeocoder : IGeocoder
     public static string CacheKey(string city, string? countryName) =>
         $"{city.Trim().ToLowerInvariant()}|{countryName?.Trim().ToLowerInvariant()}";
 
-    public async Task<(double Latitude, double Longitude)?> FindCityAsync(
-        string city, string? countryName, CancellationToken ct = default)
+    public Task<(double Latitude, double Longitude)?> FindCityAsync(
+        string city, string? countryName, CancellationToken ct = default) =>
+        FindAsync(city, countryName, ct);
+
+    public Task<(double Latitude, double Longitude)?> FindPlaceAsync(
+        string place, string? city, string? countryName, CancellationToken ct = default) =>
+        FindAsync(city == null ? place : $"{place}, {city}", countryName, ct);
+
+    private async Task<(double Latitude, double Longitude)?> FindAsync(
+        string city, string? countryName, CancellationToken ct)
     {
         var key = CacheKey(city, countryName);
         if (key.Length > 300)

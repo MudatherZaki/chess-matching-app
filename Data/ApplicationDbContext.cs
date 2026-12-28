@@ -32,6 +32,7 @@ public class ApplicationDbContext : DbContext
     public DbSet<DeviceToken> DeviceTokens { get; set; } = null!;
     public DbSet<Tournament> Tournaments { get; set; } = null!;
     public DbSet<GeocodedPlace> GeocodedPlaces { get; set; } = null!;
+    public DbSet<ImportState> ImportStates { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -479,6 +480,9 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.Description).HasColumnType("text");
             entity.Property(e => e.Url).HasMaxLength(500);
             entity.Property(e => e.Contact).HasMaxLength(200);
+            entity.Property(e => e.Website).HasMaxLength(500);
+            entity.Property(e => e.CalendarId).HasMaxLength(50);
+            entity.HasIndex(e => e.CalendarId);
             entity.Property(e => e.Location)
                 .HasColumnType("geography (point, 4326)");
 
@@ -491,6 +495,12 @@ public class ApplicationDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(e => e.CreatedById)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<ImportState>(entity =>
+        {
+            entity.HasKey(e => e.Key);
+            entity.Property(e => e.Key).HasMaxLength(50);
         });
 
         modelBuilder.Entity<GeocodedPlace>(entity =>

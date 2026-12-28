@@ -82,6 +82,12 @@ public class TournamentsController : ControllerBase
             return NoContent();
         });
 
+    /// <summary>Set the exact venue of a FIDE tournament (needs permission to add tournaments).</summary>
+    [HttpPut("{id:guid}/venue")]
+    [ProducesResponseType(typeof(TournamentDto), StatusCodes.Status200OK)]
+    public Task<IActionResult> SetVenue(Guid id, [FromBody] SetTournamentVenueRequest request) =>
+        Run("set tournament venue", async userId => Ok(await _tournaments.SetVenueAsync(userId, id, request)));
+
     /// <summary>Admins: find users by name or email; without a search, everyone who can add tournaments.</summary>
     [HttpGet("organizers")]
     [ProducesResponseType(typeof(OrganizersResponse), StatusCodes.Status200OK)]

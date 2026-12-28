@@ -319,6 +319,23 @@ namespace ChessApp.Backend.Migrations
                     b.ToTable("geocoded_places", (string)null);
                 });
 
+            modelBuilder.Entity("ChessApp.Backend.Models.ImportState", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("key");
+
+                    b.Property<DateTime>("LastRunAt")
+                        .HasColumnType("timestamp without time zone")
+                        .HasColumnName("last_run_at");
+
+                    b.HasKey("Key")
+                        .HasName("pk_import_states");
+
+                    b.ToTable("import_states", (string)null);
+                });
+
             modelBuilder.Entity("ChessApp.Backend.Models.JoinRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -728,6 +745,11 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("character varying(500)")
                         .HasColumnName("address");
 
+                    b.Property<string>("CalendarId")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("calendar_id");
+
                     b.Property<string>("City")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
@@ -783,6 +805,10 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("geography (point, 4326)")
                         .HasColumnName("location");
 
+                    b.Property<bool>("LocationIsPrecise")
+                        .HasColumnType("boolean")
+                        .HasColumnName("location_is_precise");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(300)
@@ -820,8 +846,20 @@ namespace ChessApp.Backend.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("venue_name");
 
+                    b.Property<bool>("VenueSetManually")
+                        .HasColumnType("boolean")
+                        .HasColumnName("venue_set_manually");
+
+                    b.Property<string>("Website")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("website");
+
                     b.HasKey("Id")
                         .HasName("pk_tournaments");
+
+                    b.HasIndex("CalendarId")
+                        .HasDatabaseName("ix_tournaments_calendar_id");
 
                     b.HasIndex("CreatedById")
                         .HasDatabaseName("ix_tournaments_created_by_id");

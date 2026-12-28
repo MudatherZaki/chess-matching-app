@@ -26,6 +26,7 @@ public class FideImportService : IFideImportService
 
     private readonly ApplicationDbContext _db;
     private readonly IFideClient _fide;
+    private readonly IFideCalendarClient _calendar;
     private readonly IGeocoder _geocoder;
     private readonly FideOptions _options;
     private readonly ILogger<FideImportService> _logger;
@@ -33,12 +34,14 @@ public class FideImportService : IFideImportService
     public FideImportService(
         ApplicationDbContext db,
         IFideClient fide,
+        IFideCalendarClient calendar,
         IGeocoder geocoder,
         IOptions<FideOptions> options,
         ILogger<FideImportService> logger)
     {
         _db = db;
         _fide = fide;
+        _calendar = calendar;
         _geocoder = geocoder;
         _options = options.Value;
         _logger = logger;
@@ -50,7 +53,8 @@ public class FideImportService : IFideImportService
     public async Task<int> ImportAsync(CancellationToken ct = default)
     {
         var countries = await _fide.GetCountriesAsync(ct);
-        if (_options.Countries.Count > 0)
+        if (_options.Countries.Count > 0 &&
+            !_options.Countries.Any(c => string.Equals(c.Trim(), "ALL", StringComparison.OrdinalIgnoreCase)))
         {
             var wanted = new HashSet<string>(_options.Countries.Select(c => c.Trim().ToUpperInvariant()));
             countries = countries.Where(c => wanted.Contains(c.Code)).ToList();
@@ -80,6 +84,15 @@ public class FideImportService : IFideImportService
             {
                 _logger.LogWarning(ex, "FIDE import for {Country} failed", country.Code);
             }
+        }
+
+        try
+        {
+            changed += await ImportCalendarAsync(countries, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException)
+        {
+            _logger.LogWarning(ex, "FIDE calendar import failed");
         }
 
         await RemoveEndedAsync(now, ct);
@@ -150,7 +163,7 @@ public class FideImportService : IFideImportService
                 }
             }
 
-            if (tournament.Location == null && tournament.City != null)
+            if (tournament.Location == null && !tournament.VenueSetManually && tournament.City != null)
             {
                 var place = await _geocoder.FindCityAsync(tournament.City, country.Name, ct);
                 if (place != null)
@@ -162,13 +175,163 @@ public class FideImportService : IFideImportService
         var seen = codes.ToHashSet();
         var withdrawn = await _db.Tournaments
             .Where(t => t.Source == TournamentSource.Fide && t.CountryCode == country.Code &&
-                        t.ExternalId != null && t.StartsAt > now)
+                        t.ExternalId != null && !t.ExternalId.StartsWith(CalendarPrefix) && t.StartsAt > now)
             .ToListAsync(ct);
         _db.Tournaments.RemoveRange(withdrawn.Where(t => !seen.Contains(t.ExternalId!)));
 
         await _db.SaveChangesAsync(ct);
         return upcoming.Count;
     }
+
+    public const string CalendarPrefix = "cal:";
+    private const string CalendarStateKey = "fide-calendar";
+    // How far ahead to read FIDE's calendar
+    private static readonly TimeSpan CalendarHorizon = TimeSpan.FromDays(365);
+    private const int MaxCalendarPages = 60;
+
+    /// <summary>
+    /// Reads FIDE's events calendar, where organizers list their events with
+    /// the venue's address, a website and notes. An event that is also in the
+    /// rated list fills in that tournament's venue and details; one that isn't
+    /// is added on its own. Runs once per import interval.
+    /// </summary>
+    private async Task<int> ImportCalendarAsync(IReadOnlyList<FideCountry> countries, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        var state = await _db.ImportStates.FindAsync(new object[] { CalendarStateKey }, ct);
+        if (state != null && state.LastRunAt > now.AddHours(-_options.ImportIntervalHours))
+            return 0;
+
+        var names = countries.ToDictionary(c => c.Code, c => c.Name);
+        var known = (await _db.Tournaments
+                .Where(t => t.CalendarId != null)
+                .Select(t => t.CalendarId!)
+                .ToListAsync(ct))
+            .ToHashSet();
+
+        var listings = new List<FideCalendarListing>();
+        for (var page = 1; page <= MaxCalendarPages; page++)
+        {
+            await Pause(ct);
+            var rows = await _calendar.GetPageAsync(now.Date, now.Date + CalendarHorizon, page, ct);
+            var fresh = rows.Where(r => listings.All(l => l.Id != r.Id)).ToList();
+            if (fresh.Count == 0)
+                break;
+            listings.AddRange(fresh);
+        }
+
+        var changed = 0;
+        foreach (var listing in listings)
+        {
+            // Only the federations being imported; already-read events are left alone
+            if (listing.CountryCode == null || !names.ContainsKey(listing.CountryCode) || known.Contains(listing.Id))
+                continue;
+
+            await Pause(ct);
+            var ev = await _calendar.GetEventAsync(listing.Id, ct);
+            if (ev == null || ev.IsOnline || ev.StartsAt == null || (ev.EndsAt ?? ev.StartsAt) < now.Date)
+                continue;
+
+            var tournament = await MatchRatedAsync(listing.CountryCode, ev, ct);
+            if (tournament == null)
+            {
+                tournament = new Tournament
+                {
+                    Id = Guid.NewGuid(),
+                    Source = TournamentSource.Fide,
+                    ExternalId = CalendarPrefix + ev.Id,
+                    Name = Truncate(ev.Name, 300)!,
+                    City = Truncate(ev.City, 200),
+                    CountryCode = listing.CountryCode,
+                    CountryName = Truncate(names[listing.CountryCode], 100),
+                    StartsAt = ev.StartsAt.Value,
+                    EndsAt = ev.EndsAt,
+                    Url = FideCalendarClient.EventUrl(ev.Id),
+                    DetailsFetched = true,
+                    CreatedAt = now,
+                };
+                _db.Tournaments.Add(tournament);
+            }
+
+            tournament.CalendarId = ev.Id;
+            tournament.LastSeenAt = now;
+            tournament.UpdatedAt = now;
+            tournament.Website = Truncate(ev.Website, 500) ?? tournament.Website;
+            tournament.Contact ??= Truncate(ev.Email, 200);
+            tournament.Description ??= Truncate(ev.Description, 4000);
+            tournament.TimeControl ??= Truncate(ev.TimeControl, 300);
+
+            if (!tournament.VenueSetManually)
+            {
+                // The address field, or else a place written in the notes
+                var venue = Truncate(ev.Venue, 200);
+                var address = Truncate(ev.Address, 500) ?? Truncate(VenueText.FromNotes(ev.Description), 500);
+                tournament.VenueName = venue ?? tournament.VenueName;
+                tournament.Address = address ?? tournament.Address;
+
+                var place = address ?? venue;
+                if (place != null)
+                {
+                    var found = await _geocoder.FindPlaceAsync(place, ev.City ?? tournament.City, names[listing.CountryCode], ct);
+                    if (found != null)
+                    {
+                        tournament.Location = Geometry.CreatePoint(new Coordinate(found.Value.Longitude, found.Value.Latitude));
+                        tournament.LocationIsPrecise = true;
+                    }
+                }
+                if (tournament.Location == null && tournament.City != null)
+                {
+                    var city = await _geocoder.FindCityAsync(tournament.City, names[listing.CountryCode], ct);
+                    if (city != null)
+                        tournament.Location = Geometry.CreatePoint(new Coordinate(city.Value.Longitude, city.Value.Latitude));
+                }
+            }
+
+            await _db.SaveChangesAsync(ct);
+            changed++;
+        }
+
+        state ??= _db.ImportStates.Add(new ImportState { Key = CalendarStateKey }).Entity;
+        state.LastRunAt = now;
+        await _db.SaveChangesAsync(ct);
+        return changed;
+    }
+
+    // The same tournament in the rated list: same federation, starting within
+    // a few days, and a similar name (or the same city on the same day)
+    private async Task<Tournament?> MatchRatedAsync(string countryCode, FideCalendarEvent ev, CancellationToken ct)
+    {
+        var from = ev.StartsAt!.Value.AddDays(-3);
+        var to = ev.StartsAt!.Value.AddDays(3);
+        var candidates = await _db.Tournaments
+            .Where(t => t.Source == TournamentSource.Fide && t.CountryCode == countryCode &&
+                        t.CalendarId == null && t.StartsAt >= from && t.StartsAt <= to)
+            .ToListAsync(ct);
+
+        return candidates
+            .Select(t => (t, score: NameSimilarity(t.Name, ev.Name) +
+                                   (SameText(t.City, ev.City) && t.StartsAt.Date == ev.StartsAt.Value.Date ? 0.5 : 0)))
+            .Where(x => x.score >= 0.5)
+            .OrderByDescending(x => x.score)
+            .Select(x => x.t)
+            .FirstOrDefault();
+    }
+
+    public static double NameSimilarity(string a, string b)
+    {
+        static HashSet<string> Words(string s) =>
+            System.Text.RegularExpressions.Regex.Split(s.ToLowerInvariant(), @"[^\p{L}\p{N}]+")
+                .Where(w => w.Length > 1)
+                .ToHashSet();
+        var x = Words(a);
+        var y = Words(b);
+        if (x.Count == 0 || y.Count == 0)
+            return 0;
+        return (double)x.Intersect(y).Count() / x.Union(y).Count();
+    }
+
+    private static bool SameText(string? a, string? b) =>
+        a != null && b != null && string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase);
 
     private async Task RemoveEndedAsync(DateTime now, CancellationToken ct)
     {

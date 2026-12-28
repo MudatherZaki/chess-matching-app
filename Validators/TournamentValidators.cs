@@ -3,6 +3,17 @@ using ChessApp.Backend.DTOs;
 
 namespace ChessApp.Backend.Validators;
 
+public class SetTournamentVenueRequestValidator : AbstractValidator<SetTournamentVenueRequest>
+{
+    public SetTournamentVenueRequestValidator()
+    {
+        RuleFor(x => x.VenueName).MaximumLength(200);
+        RuleFor(x => x.Address).MaximumLength(500);
+        RuleFor(x => x.Latitude).InclusiveBetween(-90, 90);
+        RuleFor(x => x.Longitude).InclusiveBetween(-180, 180);
+    }
+}
+
 public class SaveTournamentRequestValidator : AbstractValidator<SaveTournamentRequest>
 {
     public SaveTournamentRequestValidator()

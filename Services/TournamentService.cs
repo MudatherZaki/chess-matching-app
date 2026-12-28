@@ -15,6 +15,7 @@ public interface ITournamentService
     Task<TournamentDto> CreateAsync(Guid userId, SaveTournamentRequest request);
     Task<TournamentDto> UpdateAsync(Guid userId, Guid tournamentId, SaveTournamentRequest request);
     Task DeleteAsync(Guid userId, Guid tournamentId);
+    Task<TournamentDto> SetVenueAsync(Guid userId, Guid tournamentId, SetTournamentVenueRequest request);
 
     // Admin only
     Task<OrganizersResponse> SearchUsersAsync(Guid adminId, string? search);
@@ -136,6 +137,30 @@ public class TournamentService : ITournamentService
         _logger.LogInformation("Tournament {TournamentId} deleted by {UserId}", tournamentId, userId);
     }
 
+    // FIDE only gives the city; someone allowed to add tournaments can pin the
+    // real venue, and the daily import then leaves it alone
+    public async Task<TournamentDto> SetVenueAsync(Guid userId, Guid tournamentId, SetTournamentVenueRequest request)
+    {
+        var viewer = await ViewerAsync(userId);
+        var tournament = await _db.Tournaments
+            .Include(t => t.CreatedBy)
+            .FirstOrDefaultAsync(t => t.Id == tournamentId)
+            ?? throw new KeyNotFoundException("Tournament not found");
+        if (!CanSetVenue(tournament, viewer))
+            throw new UnauthorizedAccessException("You can't change this tournament's venue");
+
+        tournament.VenueName = Clean(request.VenueName);
+        tournament.Address = Clean(request.Address);
+        tournament.Location = Geometry.CreatePoint(new Coordinate(request.Longitude, request.Latitude));
+        tournament.LocationIsPrecise = true;
+        tournament.VenueSetManually = true;
+        tournament.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync();
+
+        _logger.LogInformation("Venue of tournament {TournamentId} set by {UserId}", tournamentId, userId);
+        return MapToDto(tournament, viewer, null);
+    }
+
     public async Task<OrganizersResponse> SearchUsersAsync(Guid adminId, string? search)
     {
         await RequireAdminAsync(adminId);
@@ -211,6 +236,9 @@ public class TournamentService : ITournamentService
         t.Source == TournamentSource.Friendly &&
         (viewer.IsAdmin || (t.CreatedById == viewer.User.Id && viewer.User.CanAddTournaments));
 
+    private static bool CanSetVenue(Tournament t, Viewer viewer) =>
+        t.Source == TournamentSource.Fide && viewer.CanAdd;
+
     private static void Apply(Tournament t, SaveTournamentRequest r, DateTime now)
     {
         t.Name = r.Name.Trim();
@@ -218,6 +246,7 @@ public class TournamentService : ITournamentService
         t.Address = Clean(r.Address);
         t.City = Clean(r.City);
         t.Location = Geometry.CreatePoint(new Coordinate(r.Longitude, r.Latitude));
+        t.LocationIsPrecise = true;
         t.StartsAt = r.StartsAt;
         t.EndsAt = r.EndsAt;
         t.TimeControl = Clean(r.TimeControl);
@@ -240,7 +269,7 @@ public class TournamentService : ITournamentService
         Address = t.Address,
         Latitude = t.Location?.Y,
         Longitude = t.Location?.X,
-        LocationIsApproximate = t.Source == TournamentSource.Fide,
+        LocationIsApproximate = !t.LocationIsPrecise,
         DistanceKm = origin != null && t.Location != null
             ? Math.Round((decimal)GeoDistance.Kilometers(origin, t.Location), 1)
             : null,
@@ -250,8 +279,10 @@ public class TournamentService : ITournamentService
         Description = t.Description,
         Url = t.Url,
         Contact = t.Contact,
+        Website = t.Website,
         CreatedByUsername = t.CreatedBy?.Username,
         CanEdit = CanEdit(t, viewer),
+        CanSetVenue = CanSetVenue(t, viewer),
     };
 
     private OrganizerDto MapToOrganizer(User u) => new()

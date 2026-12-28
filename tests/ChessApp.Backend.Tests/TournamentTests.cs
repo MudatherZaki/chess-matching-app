@@ -66,6 +66,58 @@ public class FideParsingTests
     }
 
     [Fact]
+    public void ParsesCalendarEvent()
+    {
+        var html = """
+            <h2 class="event-title">Prague Open 2027</h2>
+            <div class="event-date"><div class="event-image"><img src="./img/start-date.png"></div><h4>8</h4><h5>Jan 2027</h5></div>
+            <div class="event-date"><div class="event-image"><img src="./img/end-date.png"></div><h4>15</h4><h5>Jan 2027</h5></div>
+            <div class="event-info"><div class="event-info-left">
+              <div style="margin-bottom: 20px;">Part of CZECH TOUR 2027.<br />
+            &ndash; almost 350 players</div>
+              <div class="event-info-row"><div class="event-info-row-left"><h5>Type of event</h5></div>
+                <div class="event-info-row-right"><p>Over-the-Board Tournament</p></div><!--event-info-row--></div>
+              <div class="event-info-row"><div class="event-info-row-left"><h5>Website</h5></div>
+                <div class="event-info-row-right"><a href="https://www.czechtour.net/">https://www.czechtour.net/</a></div><!--event-info-row--></div>
+              <div class="event-info-row"><div class="event-info-row-left"><h5>City</h5></div>
+                <div class="event-info-row-right"><p>Prague</p></div><!--event-info-row--></div>
+              <div class="event-info-row"><div class="event-info-row-left"><h5>Venue</h5></div>
+                <div class="event-info-row-right"><p>
+            </p></div><!--event-info-row--></div>
+              <div class="event-info-row"><div class="event-info-row-left"><h5>Address</h5></div>
+                <div class="event-info-row-right"><!-- <p></p> --><p>U Sluncove 14</p></div><!--event-info-row--></div>
+            """;
+
+        var ev = FideCalendarClient.ParseEvent("18300", html)!;
+
+        Assert.Equal("Prague Open 2027", ev.Name);
+        Assert.Equal(new DateTime(2027, 1, 8), ev.StartsAt);
+        Assert.Equal(new DateTime(2027, 1, 15), ev.EndsAt);
+        Assert.False(ev.IsOnline);
+        Assert.Equal("https://www.czechtour.net/", ev.Website);
+        Assert.Equal("Prague", ev.City);
+        Assert.Null(ev.Venue);
+        Assert.Equal("U Sluncove 14", ev.Address);
+        Assert.StartsWith("Part of CZECH TOUR 2027.\n– almost 350 players", ev.Description);
+    }
+
+    [Fact]
+    public void ParsesCalendarListing()
+    {
+        var html = "<h3 class=\"calendar-h-name\"><a href=\"calendar.php?id=14939\">Hong Kong Open 2026</a></h3>" +
+                   "<div><p class=\"calendar-h-city\">Hong Kong, HKG</p></div>";
+        var row = Assert.Single(FideCalendarClient.ParseListing(html));
+        Assert.Equal(("14939", "Hong Kong Open 2026", "HKG"), (row.Id, row.Name, row.CountryCode));
+    }
+
+    [Theory]
+    [InlineData("Nine rounds.\nVenue: Cairo Chess Club, Zamalek.", "Cairo Chess Club, Zamalek")]
+    [InlineData("المكان: نادي الجزيرة", "نادي الجزيرة")]
+    [InlineData("Prize fund 10,000 EGP", null)]
+    public void FindsPlaceInNotes(string notes, string? expected) =>
+        Assert.Equal(expected, VenueText.FromNotes(notes));
+
+    [Fact]
     public void ParsesNominatimAnswer()
     {
         Assert.Equal((30.0131, 31.2089), NominatimGeocoder.ParseFirstResult("[{\"lat\":\"30.0131\",\"lon\":\"31.2089\"}]"));
@@ -97,18 +149,110 @@ public class FideImportTests
         }
     }
 
-    private sealed class FakeGeocoder : IGeocoder
+    internal sealed class FakeGeocoder : IGeocoder
     {
+        public List<string> Places { get; } = new();
+
         public Task<(double Latitude, double Longitude)?> FindCityAsync(string city, string? countryName, CancellationToken ct = default) =>
             Task.FromResult<(double, double)?>(city == "Nowhere" ? null : (30.0131, 31.2089));
+
+        public Task<(double Latitude, double Longitude)?> FindPlaceAsync(string place, string? city, string? countryName, CancellationToken ct = default)
+        {
+            Places.Add(place);
+            return Task.FromResult<(double, double)?>((30.0500, 31.2400));
+        }
+    }
+
+    internal sealed class FakeCalendar : IFideCalendarClient
+    {
+        public List<FideCalendarListing> Listings { get; } = new();
+        public Dictionary<string, FideCalendarEvent> Events { get; } = new();
+        public int EventCalls { get; private set; }
+
+        public Task<IReadOnlyList<FideCalendarListing>> GetPageAsync(DateTime from, DateTime to, int page, CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<FideCalendarListing>>(page == 1 ? Listings : new List<FideCalendarListing>());
+
+        public Task<FideCalendarEvent?> GetEventAsync(string id, CancellationToken ct = default)
+        {
+            EventCalls++;
+            return Task.FromResult(Events.GetValueOrDefault(id));
+        }
     }
 
     private readonly ApplicationDbContext _db = new(new DbContextOptionsBuilder<ApplicationDbContext>()
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly FakeFide _fide = new();
+    private readonly FakeCalendar _calendar = new();
+    private readonly FakeGeocoder _geocoder = new();
 
-    private FideImportService Service() => new(_db, _fide, new FakeGeocoder(),
-        Options.Create(new FideOptions { RequestDelayMs = 0 }), NullLogger<FideImportService>.Instance);
+    private FideImportService Service(params string[] countries) => new(_db, _fide, _calendar, _geocoder,
+        Options.Create(new FideOptions { RequestDelayMs = 0, Countries = countries.ToList() }),
+        NullLogger<FideImportService>.Instance);
+
+    private static FideCalendarEvent CalendarEvent(string id, string name, DateTime start, string? address = null, string? notes = null, string type = "Over-the-Board Tournament") =>
+        new(id, name, start, start.AddDays(3), type, "Standard", notes, "https://club.example/open", "club@example.com",
+            "Egypt", "Giza", null, address);
+
+    [Fact]
+    public async Task CalendarEvent_FillsInTheMatchingRatedTournament_WithItsVenue()
+    {
+        _fide.Rows = new() { new("517881", "Giza Classic Chess Championship 2027", "Giza", Day(20), Day(23)) };
+        _calendar.Listings.Add(new("900", "Giza Classic Championship 2027", "EGY"));
+        _calendar.Events["900"] = CalendarEvent("900", "Giza Classic Championship 2027", Day(20), address: "12 Pyramids St");
+
+        await Service("EGY").ImportAsync();
+
+        var t = Assert.Single(await _db.Tournaments.ToListAsync());
+        Assert.Equal("517881", t.ExternalId);
+        Assert.Equal("900", t.CalendarId);
+        Assert.Equal("12 Pyramids St", t.Address);
+        Assert.True(t.LocationIsPrecise);
+        Assert.Equal(30.05, t.Location!.Y, 3);
+        Assert.Equal("https://club.example/open", t.Website);
+        Assert.Equal("club@example.com", t.Contact);
+    }
+
+    [Fact]
+    public async Task CalendarOnlyEvent_IsAdded_UsesPlaceFromNotes_AndSurvivesTheRatedImport()
+    {
+        _calendar.Listings.Add(new("901", "Cairo Rapid Festival", "EGY"));
+        _calendar.Events["901"] = CalendarEvent("901", "Cairo Rapid Festival", Day(40), notes: "Nine rounds.\nVenue: Cairo Chess Club, Zamalek");
+        _calendar.Listings.Add(new("902", "Online Blitz", "EGY"));
+        _calendar.Events["902"] = CalendarEvent("902", "Online Blitz", Day(5), type: "Online Tournament");
+        _calendar.Listings.Add(new("903", "Prague Open", "CZE"));
+
+        await Service("EGY").ImportAsync();
+
+        var t = Assert.Single(await _db.Tournaments.ToListAsync());
+        Assert.Equal("cal:901", t.ExternalId);
+        Assert.Equal("Cairo Chess Club, Zamalek", t.Address);
+        Assert.Contains("Cairo Chess Club, Zamalek", _geocoder.Places);
+        Assert.True(t.LocationIsPrecise);
+        Assert.Equal(1, _calendar.EventCalls - 1); // the online one was read, the Czech one never
+
+        // Next day's rated import doesn't treat it as withdrawn
+        t.LastSeenAt = DateTime.UtcNow.AddDays(-2);
+        await _db.SaveChangesAsync();
+        await Service("EGY").ImportAsync();
+        Assert.Single(await _db.Tournaments.ToListAsync());
+    }
+
+    [Fact]
+    public async Task OnlyConfiguredCountries_AreImported_AllMeansEvery()
+    {
+        await Service("GER").ImportAsync();
+        Assert.Equal(0, _fide.ListCalls); // the fake only knows Egypt
+
+        await Service("all").ImportAsync();
+        Assert.Equal(1, _fide.ListCalls);
+    }
+
+    [Fact]
+    public void NameSimilarity_IgnoresCaseAndPunctuation()
+    {
+        Assert.True(FideImportService.NameSimilarity("Giza Classic Chess Championship 2027", "Giza classic championship - 2027") >= 0.5);
+        Assert.True(FideImportService.NameSimilarity("Golden Nine Rapid", "Aswan Classic") < 0.2);
+    }
 
     private static DateTime Day(int offset) => DateTime.UtcNow.Date.AddDays(offset);
 
@@ -268,6 +412,27 @@ public class TournamentServiceTests
 
         Assert.False((await _service.GetAsync(b.Id, created.Id)).CanEdit);
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.UpdateAsync(b.Id, created.Id, Request("Mine now")));
+    }
+
+    [Fact]
+    public async Task Organizer_SetsExactVenueOfFideTournament_AndImportKeepsIt()
+    {
+        var player = await AddUserAsync("player");
+        var organizer = await AddUserAsync("organizer", canAdd: true);
+        var fide = AddFide("Giza Open", 30.0131, 31.2089, DateTime.UtcNow.AddDays(5));
+        await _db.SaveChangesAsync();
+
+        Assert.True((await _service.GetAsync(organizer.Id, fide.Id)).CanSetVenue);
+        Assert.True((await _service.GetAsync(organizer.Id, fide.Id)).LocationIsApproximate);
+        Assert.False((await _service.GetAsync(player.Id, fide.Id)).CanSetVenue);
+        var venue = new SetTournamentVenueRequest { VenueName = "Golden Nine Academy", Latitude = 30.02, Longitude = 31.21 };
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => _service.SetVenueAsync(player.Id, fide.Id, venue));
+
+        var updated = await _service.SetVenueAsync(organizer.Id, fide.Id, venue);
+
+        Assert.Equal("Golden Nine Academy", updated.VenueName);
+        Assert.False(updated.LocationIsApproximate);
+        Assert.True((await _db.Tournaments.FindAsync(fide.Id))!.VenueSetManually);
     }
 
     [Fact]

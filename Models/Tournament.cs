@@ -46,6 +46,16 @@ public class Tournament
     public Guid? CreatedById { get; set; }
     public virtual User? CreatedBy { get; set; }
 
+    // True when Location is the venue itself (an address, a pin someone set),
+    // false when it is only the city's centre
+    public bool LocationIsPrecise { get; set; }
+    // An organizer set the venue by hand; the daily import leaves it alone
+    public bool VenueSetManually { get; set; }
+    // The organizer's own website (FIDE calendar)
+    public string? Website { get; set; }
+    // FIDE calendar event this tournament was matched with, if any
+    public string? CalendarId { get; set; }
+
     // FIDE detail page already read (time control, dates)
     public bool DetailsFetched { get; set; }
     // Last time the daily FIDE import still saw it
@@ -67,4 +77,11 @@ public class GeocodedPlace
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public DateTime LookedUpAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>When a background import last ran, by name ("fide-calendar").</summary>
+public class ImportState
+{
+    public string Key { get; set; } = null!;
+    public DateTime LastRunAt { get; set; }
 }

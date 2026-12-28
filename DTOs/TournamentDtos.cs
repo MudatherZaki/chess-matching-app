@@ -21,9 +21,21 @@ public class TournamentDto
     public string? Description { get; set; }
     public string? Url { get; set; }
     public string? Contact { get; set; }
+    // The organizer's own website (from FIDE's calendar)
+    public string? Website { get; set; }
     public string? CreatedByUsername { get; set; }
     // Whether the viewer may edit or delete it
     public bool CanEdit { get; set; }
+    // Whether the viewer may set the exact venue of this FIDE tournament
+    public bool CanSetVenue { get; set; }
+}
+
+public class SetTournamentVenueRequest
+{
+    public string? VenueName { get; set; }
+    public string? Address { get; set; }
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
 }
 
 public class TournamentsResponse

@@ -14,7 +14,9 @@ public class FideOptions
     // FIDE's pages answer scripts that don't look like a browser with an empty page
     public string UserAgent { get; set; } =
         "Mozilla/5.0 (compatible; BlitzMate/0.1; chess tournament listing)";
-    // FIDE federation codes to import (EGY, GER, ...). Empty imports every federation.
+    // FIDE federation codes to import (EGY, GER, ...). appsettings.json sets
+    // EGY; "ALL" (or an empty list) imports every federation. On Render:
+    // Tournaments__Fide__Countries__0=EGY, Tournaments__Fide__Countries__1=SUD, ...
     public List<string> Countries { get; set; } = new();
     public int ImportIntervalHours { get; set; } = 24;
     // Pause between requests to FIDE, to be gentle with their site

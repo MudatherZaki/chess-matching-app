@@ -132,13 +132,22 @@ public class FideImportTests
         public List<FideTournamentRow> Rows { get; set; } = new();
         public int ListCalls { get; private set; }
         public int DetailCalls { get; private set; }
+        public int CountryPageCalls { get; private set; }
+        public bool CountryPageTimesOut { get; set; }
+        public List<string> Asked { get; } = new();
 
-        public Task<IReadOnlyList<FideCountry>> GetCountriesAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<FideCountry>>(new[] { new FideCountry("EGY", "Egypt") });
+        public Task<IReadOnlyList<FideCountry>> GetCountriesAsync(CancellationToken ct = default)
+        {
+            CountryPageCalls++;
+            if (CountryPageTimesOut)
+                throw new TaskCanceledException("timed out");
+            return Task.FromResult<IReadOnlyList<FideCountry>>(new[] { new FideCountry("EGY", "Egypt") });
+        }
 
         public Task<IReadOnlyList<FideTournamentRow>> GetTournamentsAsync(string countryCode, CancellationToken ct = default)
         {
             ListCalls++;
+            Asked.Add(countryCode);
             return Task.FromResult<IReadOnlyList<FideTournamentRow>>(Rows);
         }
 
@@ -241,11 +250,45 @@ public class FideImportTests
     public async Task OnlyConfiguredCountries_AreImported_AllMeansEvery()
     {
         await Service("GER").ImportAsync();
-        Assert.Equal(0, _fide.ListCalls); // the fake only knows Egypt
+        Assert.Equal(new[] { "GER" }, _fide.Asked);
 
+        _fide.Asked.Clear();
         await Service("all").ImportAsync();
-        Assert.Equal(1, _fide.ListCalls);
+        Assert.Equal(2, _fide.CountryPageCalls); // once for GER's name, once for "all" (the fake lists Egypt)
+        Assert.Equal(new[] { "EGY" }, _fide.Asked);
     }
+
+    [Fact]
+    public async Task Egypt_DoesNotNeedFidesCountryPage()
+    {
+        _fide.CountryPageTimesOut = true;
+        _fide.Rows = new() { new("514672", "30 Arena Chess Academy", "Alex", Day(18), Day(27)) };
+
+        var service = Service("EGY");
+        await service.ImportAsync();
+
+        Assert.Equal(0, _fide.CountryPageCalls);
+        Assert.False(service.LastRunFailed);
+        var t = Assert.Single(await _db.Tournaments.ToListAsync());
+        Assert.Equal("Egypt", t.CountryName);
+    }
+
+    [Fact]
+    public async Task UnknownCountry_StillImports_WhenTheCountryPageTimesOut()
+    {
+        _fide.CountryPageTimesOut = true;
+        await Service("GER").ImportAsync();
+        Assert.Equal(new[] { "GER" }, _fide.Asked);
+    }
+
+    [Theory]
+    [InlineData("Alex", "Alexandria")]
+    [InlineData("Elmahala", "El Mahalla El Kubra")]
+    [InlineData(" el-mahalla ", "El Mahalla El Kubra")]
+    [InlineData("Giza ", "Giza")]
+    [InlineData("Hurghada", "Hurghada")]
+    public void CityNames_ExpandsFideShortForms(string city, string expected) =>
+        Assert.Equal(expected, CityNames.ForGeocoding(city));
 
     [Fact]
     public void NameSimilarity_IgnoresCaseAndPunctuation()

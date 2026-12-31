@@ -122,6 +122,17 @@ public class TournamentService : ITournamentService
         }
 
         _db.Tournaments.Add(tournament);
+
+        // An imported copy of the same tournament gives way to the one added by hand
+        var from = tournament.StartsAt.Date.AddDays(-1);
+        var to = tournament.StartsAt.Date.AddDays(2);
+        var copies = await _db.Tournaments
+            .Where(t => t.ExternalId != null && t.ExternalId.StartsWith(TourneyRadarImportService.Prefix) &&
+                        t.StartsAt >= from && t.StartsAt < to)
+            .ToListAsync();
+        _db.Tournaments.RemoveRange(copies.Where(c =>
+            TourneyRadarImportService.SameEvent(c.Name, c.StartsAt, tournament.Name, tournament.StartsAt)));
+
         await _db.SaveChangesAsync();
         _logger.LogInformation("Tournament {TournamentId} added by {UserId}", tournament.Id, userId);
 

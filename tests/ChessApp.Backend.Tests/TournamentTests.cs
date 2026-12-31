@@ -396,6 +396,24 @@ public class TournamentServiceTests
     };
 
     [Fact]
+    public async Task AddingByHand_ReplacesTheImportedCopy()
+    {
+        var organizer = await AddUserAsync("organizer2", canAdd: true);
+        var request = Request("5th Hurghada Open 2027");
+        _db.Tournaments.Add(new Tournament
+        {
+            Id = Guid.NewGuid(), Source = TournamentSource.Fide, ExternalId = "tr:1506172", Name = "5 Hurghada Open 2027",
+            StartsAt = request.StartsAt.Date, CreatedAt = DateTime.UtcNow,
+            Location = Geometry.CreatePoint(new Coordinate(CairoLon, CairoLat)),
+        });
+        await _db.SaveChangesAsync();
+
+        await _service.CreateAsync(organizer.Id, request);
+
+        Assert.Null(await _db.Tournaments.FirstOrDefaultAsync(t => t.ExternalId == "tr:1506172"));
+    }
+
+    [Fact]
     public async Task FideTournament_AddedFromItsLink_IsListedAsFide_AndEditable()
     {
         var organizer = await AddUserAsync("organizer", canAdd: true);

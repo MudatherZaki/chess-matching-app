@@ -222,6 +222,16 @@ builder.Services.AddHttpClient<IGeocoder, NominatimGeocoder>((sp, client) =>
 });
 builder.Services.AddScoped<IFideImportService, FideImportService>();
 builder.Services.AddHostedService<TournamentImportWorker>();
+builder.Services.Configure<TourneyRadarOptions>(builder.Configuration.GetSection(TourneyRadarOptions.Section));
+builder.Services.AddHttpClient<ITourneyRadarClient, TourneyRadarClient>((sp, client) =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<TourneyRadarOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl);
+    client.Timeout = TimeSpan.FromSeconds(60);
+    client.DefaultRequestHeaders.UserAgent.ParseAdd("BlitzMate/0.1 (chess tournament listing)");
+});
+builder.Services.AddScoped<ITourneyRadarImportService, TourneyRadarImportService>();
+builder.Services.AddHostedService<TourneyRadarImportWorker>();
 
 // Photo storage: local disk (free, no signup needed) or an S3-compatible
 // provider (Cloudflare R2, Backblaze B2, AWS S3, ...) - see Storage:S3 in

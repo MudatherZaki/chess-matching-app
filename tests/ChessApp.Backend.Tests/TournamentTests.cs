@@ -396,6 +396,44 @@ public class TournamentServiceTests
     };
 
     [Fact]
+    public async Task AddingByHand_ReplacesTheImportedCopy()
+    {
+        var organizer = await AddUserAsync("organizer2", canAdd: true);
+        var request = Request("5th Hurghada Open 2027");
+        _db.Tournaments.Add(new Tournament
+        {
+            Id = Guid.NewGuid(), Source = TournamentSource.Fide, ExternalId = "tr:1506172", Name = "5 Hurghada Open 2027",
+            StartsAt = request.StartsAt.Date, CreatedAt = DateTime.UtcNow,
+            Location = Geometry.CreatePoint(new Coordinate(CairoLon, CairoLat)),
+        });
+        await _db.SaveChangesAsync();
+
+        await _service.CreateAsync(organizer.Id, request);
+
+        Assert.Null(await _db.Tournaments.FirstOrDefaultAsync(t => t.ExternalId == "tr:1506172"));
+    }
+
+    [Fact]
+    public async Task FideTournament_AddedFromItsLink_IsListedAsFide_AndEditable()
+    {
+        var organizer = await AddUserAsync("organizer", canAdd: true);
+        var request = Request("30 Arena Chess Academy");
+        request.FideEventId = "514672";
+        request.Url = null;
+
+        var created = await _service.CreateAsync(organizer.Id, request);
+
+        Assert.Equal("fide", created.Source);
+        Assert.True(created.CanEdit);
+        Assert.Equal("https://ratings.fide.com/tournament_information.phtml?event=514672", created.Url);
+        var stored = await _db.Tournaments.SingleAsync();
+        Assert.Equal("514672", stored.ExternalId);
+        Assert.True(stored.VenueSetManually);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _service.CreateAsync(organizer.Id, request));
+    }
+
+    [Fact]
     public async Task OrdinaryUser_CannotAdd()
     {
         var user = await AddUserAsync("player");

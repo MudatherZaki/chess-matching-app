@@ -233,7 +233,8 @@ public class FideImportService : IFideImportService
         var seen = codes.ToHashSet();
         var withdrawn = await _db.Tournaments
             .Where(t => t.Source == TournamentSource.Fide && t.CountryCode == country.Code &&
-                        t.ExternalId != null && !t.ExternalId.StartsWith(CalendarPrefix) && t.StartsAt > now)
+                        t.ExternalId != null && !t.ExternalId.StartsWith(CalendarPrefix) &&
+                        !t.ExternalId.StartsWith(TourneyRadarImportService.Prefix) && t.StartsAt > now)
             .ToListAsync(ct);
         _db.Tournaments.RemoveRange(withdrawn.Where(t => !seen.Contains(t.ExternalId!)));
 

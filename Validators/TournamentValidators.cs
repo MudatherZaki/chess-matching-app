@@ -37,5 +37,9 @@ public class SaveTournamentRequestValidator : AbstractValidator<SaveTournamentRe
             .When(x => !string.IsNullOrWhiteSpace(x.Url))
             .WithMessage("Link must be a web address");
         RuleFor(x => x.Contact).MaximumLength(200);
+        RuleFor(x => x.FideEventId)
+            .Matches(@"^\d{1,12}$")
+            .When(x => !string.IsNullOrWhiteSpace(x.FideEventId))
+            .WithMessage("FIDE event code must be a number");
     }
 }

@@ -20,6 +20,8 @@ services:
       # each deploy or restart. Fine for staging; switch to S3 (R2) to keep them.
       - key: Storage__Provider
         value: Local
+      # Photo links are built from this. Networks in Egypt can't reach
+      # onrender.com, so once the relay in edge-proxy/ is up, use its address
       - key: Storage__PublicBaseUrl
         value: https://blitzmate-api.onrender.com
       # Email verification codes. Until these are set, codes only show up in
